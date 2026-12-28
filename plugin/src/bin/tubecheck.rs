@@ -104,6 +104,12 @@ fn main() {
         tube.search(&asked[2]).expect("an answer").kinds[0][0].entry.clone()
     };
     println!("{:.1} s: picked {} by {}", began.elapsed().as_secs_f64(), song.title, song.by);
+    // LISTS: the listener's own lists are being fetched when the song is picked.
+    if std::env::var("LISTS").is_ok() {
+        let asking = tube.clone();
+        std::thread::spawn(move || println!("the lists: {:?}", asking.playlists().map(|rows| rows.len())));
+        std::thread::sleep(Duration::from_millis(2500));
+    }
     let picked = Instant::now();
     tube.play(&song.uri, None, &song.title, Vec::new(), None);
     let mut heard = None;

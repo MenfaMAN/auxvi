@@ -2,12 +2,15 @@
 //!
 //! - Browsing (home, search, playlists, albums, podcasts, their songs) is plain requests of ours to the
 //!   addresses the service's own page asks: no browser runs for it.
-//! - Playing is the service's own page in a browser of its own, unseen, started with the first song and
-//!   closed again when nobody has listened for a while: it holds no memory until then or after. It is told
-//!   what to play over the browser's own control link, on this PC only. Its advertisements play.
+//! - Playing is the service's own player for others' pages (`tube_page`) in a browser of its own, unseen, started
+//!   with the first song and closed again when nobody has listened for a while: it holds no memory until then or
+//!   after. Its advertisements play. Signed in or not: a page with a control link is stopped by the service
+//!   after 40 to 60 s of a song, so no song is ever played in one.
 //! - What plays next, shuffle and repeat are kept here, so the page has nothing to do but play one song.
 //! - Signing in is the listener's, in an ordinary window of that browser. Nothing here reads the login: with
-//!   one, the listener's own lists are asked for by the page itself.
+//!   one, the listener's own lists are asked for by the service's page itself, over the browser's control link.
+//!   That page and the player share the folder with the login, so there is one of them at a time: the lists
+//!   are fetched before the first song, and what came is kept for while one plays.
 //! - The sound is taken as before (`desktop`), and the browser ends with the game, however the game ends.
 
 use std::net::TcpStream;
@@ -83,6 +86,11 @@ const RECENT: &str = "ytmusic-recent.json";
 const SIGNED_IN: &str = "ytmusic-signed-in";
 /// The liked songs, named as those of Spotify are told apart in the panel.
 const LIKED_URI: &str = "yt:LM:collection";
+/// The page that fetches lists is closed when nothing was asked of it for this long.
+const LISTS_LEFT: Duration = Duration::from_secs(15);
+/// So many of the listener's playlists are looked into beforehand: a private one cannot be while a song plays.
+const AHEAD_MOST: usize = 60;
+const NOT_NOW: &str = "This list comes when no song plays";
 /// What the page's own volume is until its sound is ours: heard by Windows, not by the listener.
 const HUSHED: u32 = 1;
 
@@ -178,6 +186,10 @@ pub struct Tube {
     page: Mutex<Option<Page>>,
     /// A list wants the page although nothing plays.
     wanted: AtomicBool,
+    /// The listener's own lists as they last came, by what was asked for.
+    kept: Mutex<std::collections::HashMap<String, Vec<Entry>>>,
+    /// The playlists still to be looked into beforehand.
+    ahead: Mutex<Vec<String>>,
     folder: PathBuf,
     side: Arc<Desktop>,
     /// Spotify without Premium plays here too, in its own player: what is in its playlists is known there.
@@ -194,7 +206,7 @@ impl Tube {
         let signed_in = folder.join(SIGNED_IN).is_file();
         let tls = ureq::tls::TlsConfig::builder().provider(ureq::tls::TlsProvider::NativeTls).root_certs(ureq::tls::RootCerts::PlatformVerifier).build();
         let agent = ureq::Agent::config_builder().max_idle_connections(1).max_idle_connections_per_host(1).input_buffer_size(32 * 1024).output_buffer_size(16 * 1024).timeout_global(Some(TIMEOUT)).tls_config(tls).build().into();
-        let tube = Tube { inner: Mutex::new(Inner { signed_in, ..Inner::default() }), page: Mutex::new(None), wanted: AtomicBool::new(false), free: std::sync::OnceLock::new(), links: links::Links::new(&folder), folder, side, agent, log };
+        let tube = Tube { inner: Mutex::new(Inner { signed_in, ..Inner::default() }), page: Mutex::new(None), wanted: AtomicBool::new(false), kept: Mutex::default(), ahead: Mutex::default(), free: std::sync::OnceLock::new(), links: links::Links::new(&folder), folder, side, agent, log };
         tube.changed(&mut tube.inner());
         tube
     }
@@ -491,11 +503,42 @@ impl Tube {
                 && page.at_home
             {
                 let said = page.run(&OWN_LIST.replace("__ID__", id))?;
+                page.began = Instant::now();
                 return serde_json::from_str(said.as_str().unwrap_or("null")).map_err(|error| error.to_string());
+            }
+            if self.plays() {
+                break;
             }
             std::thread::sleep(TICK);
         }
-        Err("its page did not open".into())
+        self.wanted.store(false, Ordering::SeqCst);
+        Err(if self.plays() { NOT_NOW } else { "its page did not open" }.into())
+    }
+
+    /// The player is there, or about to be: the page that fetches lists cannot be meanwhile.
+    fn plays(&self) -> bool {
+        self.page().as_ref().is_some_and(|page| page.given.is_some()) || self.inner().load.is_some() && self.side.hearing().0
+    }
+
+    /// One of the listener's own lists: as it is now, or as it last came while a song plays.
+    fn own(&self, key: &str, fetch: impl FnOnce() -> Result<Vec<Entry>, String>) -> Result<Vec<Entry>, String> {
+        let kept = || self.kept.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if self.plays()
+            && let Some(rows) = kept().get(key)
+        {
+            return Ok(rows.clone());
+        }
+        match fetch() {
+            Ok(rows) => {
+                kept().insert(key.to_string(), rows.clone());
+                Ok(rows)
+            }
+            Err(error) => kept().get(key).cloned().ok_or(error),
+        }
+    }
+
+    fn ahead(&self) -> MutexGuard<'_, Vec<String>> {
+        self.ahead.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     fn page(&self) -> MutexGuard<'_, Option<Page>> {
@@ -504,7 +547,11 @@ impl Tube {
 
     pub fn playlists(&self) -> Result<Vec<Entry>, String> {
         if self.signed_in() {
-            return Ok(only(cards(&self.ask_own("FEmusic_liked_playlists")?), ":playlist:"));
+            let all = self.own("playlists", || Ok(only(cards(&self.ask_own("FEmusic_liked_playlists")?), ":playlist:")))?;
+            // From the last to the first: they are taken from the end.
+            let fresh = |uri: &String| !self.kept.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).contains_key(uri);
+            *self.ahead() = all.iter().take(AHEAD_MOST).map(|entry| entry.uri.clone()).rev().chain([LIKED_URI.to_string()]).filter(fresh).collect();
+            return Ok(all);
         }
         let mut all = only(cards(&self.ask("browse", json!({ "browseId": "FEmusic_home" }))?), ":playlist:");
         for entry in only(cards(&self.ask("browse", json!({ "browseId": "FEmusic_charts" }))?), ":playlist:") {
@@ -516,13 +563,19 @@ impl Tube {
     }
 
     pub fn albums(&self) -> Result<Vec<Entry>, String> {
-        let got = if self.signed_in() { self.ask_own("FEmusic_liked_albums")? } else { self.ask("browse", json!({ "browseId": "FEmusic_new_releases_albums" }))? };
-        Ok(only(cards(&got), ":album:").into_iter().take(60).collect())
+        let albums = |got: Value| only(cards(&got), ":album:").into_iter().take(60).collect();
+        if self.signed_in() {
+            return self.own("albums", || self.ask_own("FEmusic_liked_albums").map(albums));
+        }
+        self.ask("browse", json!({ "browseId": "FEmusic_new_releases_albums" })).map(albums)
     }
 
     pub fn shows(&self) -> Result<Vec<Entry>, String> {
-        let got = if self.signed_in() { self.ask_own("FEmusic_library_non_music_audio_list")? } else { self.ask("browse", json!({ "browseId": "FEmusic_non_music_audio" }))? };
-        Ok(only(cards(&got), ":show:").into_iter().take(60).collect())
+        let shows = |got: Value| only(cards(&got), ":show:").into_iter().take(60).collect();
+        if self.signed_in() {
+            return self.own("shows", || self.ask_own("FEmusic_library_non_music_audio_list").map(shows));
+        }
+        self.ask("browse", json!({ "browseId": "FEmusic_non_music_audio" })).map(shows)
     }
 
     /// The songs of a playlist or an album, the episodes of a show.
@@ -530,7 +583,10 @@ impl Tube {
         if uri.starts_with("spotify:") {
             return self.free.get().ok_or("no Spotify")?.tracks(uri);
         }
-        let own = self.signed_in();
+        if self.signed_in() { self.own(uri, || self.fetch(uri, true)) } else { self.fetch(uri, false) }
+    }
+
+    fn fetch(&self, uri: &str, own: bool) -> Result<Vec<Entry>, String> {
         let id = if uri == LIKED_URI { "VLLM" } else { uri.rsplit(':').next().unwrap_or_default() };
         let mut got = if uri == LIKED_URI { self.ask_own(id)? } else { self.ask("browse", json!({ "browseId": id })) .or_else(|error| if own { self.ask_own(id) } else { Err(error) })? };
         let mut songs = only(cards(&got), ":track:");
@@ -620,6 +676,7 @@ impl Tube {
                 inner.signed_in = true;
             }
             let _ = std::fs::write(tube.folder.join(SIGNED_IN), "");
+            tube.kept.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clear();
             tube.page().take();
             std::thread::sleep(Duration::from_millis(1500));
             (tube.log)(&format!("YouTube Music: the window to sign in: {:?}", ytmusic::show(&tube.profile())));
@@ -688,9 +745,15 @@ impl Tube {
                 if !due || refused_until.is_some_and(|until| Instant::now() < until) {
                     continue;
                 }
-                match Page::start(&self.profile(), self.signed_in(), spotify, stop) {
+                // A song comes first: the lists wait, and what came of them before is shown.
+                let lists = load.is_none() && self.signed_in() && !spotify;
+                if !lists && load.is_none() {
+                    self.wanted.store(false, Ordering::SeqCst);
+                    continue;
+                }
+                match Page::start(&self.profile(), lists, spotify, stop) {
                     Ok(page) => {
-                        (self.log)(&format!("YouTube Music: its player was started, unseen (process {})", page.pid));
+                        (self.log)(&format!("YouTube Music: its {} was started, unseen (process {})", if lists { "page for your lists" } else { "player" }, page.pid));
                         RUNS.store(page.pid, Ordering::SeqCst);
                         self.side.stir();
                         *self.page() = Some(page);
@@ -704,13 +767,34 @@ impl Tube {
                 }
                 continue;
             }
-            if self.wanted.swap(false, Ordering::SeqCst) && !spotify {
+            if self.page().as_ref().is_some_and(|page| page.given.is_none()) {
                 idle_since = None;
-                let signed_in = self.page().as_mut().is_some_and(|page| page.home().unwrap_or(true));
-                if !signed_in {
-                    (self.log)("YouTube Music: nobody is signed in: the public lists are shown");
-                    let _ = std::fs::remove_file(self.folder.join(SIGNED_IN));
-                    self.inner().signed_in = false;
+                if load.is_some() && listened {
+                    (self.log)("YouTube Music: a song is picked: the page for your lists gives way to the player");
+                    self.close();
+                    continue;
+                }
+                if self.wanted.swap(false, Ordering::SeqCst) {
+                    let signed_in = self.page().as_mut().is_some_and(|page| page.home().unwrap_or(true));
+                    if !signed_in {
+                        (self.log)("YouTube Music: nobody is signed in: the public lists are shown");
+                        let _ = std::fs::remove_file(self.folder.join(SIGNED_IN));
+                        self.inner().signed_in = false;
+                        self.close();
+                    }
+                    continue;
+                }
+                // One at a time, so that a song that is picked waits for one at the most.
+                let next = self.ahead().pop();
+                if let Some(uri) = next {
+                    if let Err(error) = self.tracks(&uri) {
+                        (self.log)(&format!("YouTube Music: a playlist was not looked into beforehand: {error}"));
+                    }
+                    if self.ahead().is_empty() {
+                        (self.log)(&format!("YouTube Music: {} of your lists are kept for while a song plays", self.kept.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).len()));
+                    }
+                } else if self.page().as_ref().is_some_and(|page| page.began.elapsed() > LISTS_LEFT) {
+                    self.close();
                 }
                 continue;
             }
@@ -718,7 +802,7 @@ impl Tube {
             let may = !spotify || self.side.holding() || self.page().as_ref().is_some_and(|page| page.began.elapsed() > HELD_WITHIN);
             if let (Some(from), Some(song), true) = (load, &song, may) {
                 let mut id = song.uri.rsplit(':').next().unwrap_or_default().to_string();
-                if !self.signed_in() && !spotify {
+                if !spotify {
                     let known = self.inner().instead.as_ref().filter(|(uri, _)| *uri == song.uri).map(|(_, id)| id.clone());
                     id = known.unwrap_or_else(|| self.song_version(song).unwrap_or(id));
                     self.inner().instead = Some((song.uri.clone(), id.clone()));
@@ -789,7 +873,7 @@ impl Tube {
                         // YouTube's player stops by itself now and then ("Are you still there?"): on it goes.
                         if !spotify && plays && stands.state == 2 && !stands.advert && !self.inner().paused && nudged_at.is_none_or(|at| at.elapsed() >= NUDGE_EVERY) {
                             nudged_at = Some(Instant::now());
-                            (self.log)("YouTube Music: its player stood still by itself: told to go on");
+                            (self.log)(&format!("YouTube Music: its player stood still by itself at {:.0} s: told to go on", stands.seconds));
                             if let Some(page) = self.page().as_mut() {
                                 page.play(true);
                             }
@@ -926,10 +1010,6 @@ const OWN_LIST: &str = r#"(async () => {
   return await answer.text();
 })()"#;
 
-const STANDS: &str = r#"(() => { const p = document.querySelector('#movie_player'); if (!p || !p.getPlayerState) return '{}';
-  const d = p.getVideoData() || {};
-  return JSON.stringify({ id: d.video_id || '', state: p.getPlayerState(), at: p.getCurrentTime() || 0, long: p.getDuration() || 0, ad: p.classList.contains('ad-showing'), no: !!d.errorCode }); })()"#;
-
 /// How the page stands.
 #[derive(Debug, Default)]
 pub struct Stands {
@@ -946,13 +1026,14 @@ pub struct Page {
     child: Child,
     _job: Option<crate::soloist::Job>,
     pub pid: u32,
-    /// The link to a signed-in listener's page.
+    /// The link to a signed-in listener's page, where their lists are asked for. Nothing is played there.
     socket: Option<WebSocket<TcpStream>>,
     number: u64,
     /// The service's page is open in it.
     at_home: bool,
-    /// Without an account: the page with YouTube's player for others' pages, and since when it plays its song.
+    /// The page with YouTube's player for others' pages; None in a browser that only fetches lists.
     given: Option<given::Given>,
+    /// Since when it plays its song; or when a list was last asked of it.
     began: Instant,
     spotify: bool,
     /// Its window is shown, far off the screen: a page has to be to begin, and then costs twice the work.
@@ -963,7 +1044,8 @@ pub struct Page {
 }
 
 impl Page {
-    pub fn start(profile: &Path, signed_in: bool, spotify: bool, stop: &AtomicBool) -> Result<Page, String> {
+    /// The browser with the player, or (`lists`) the one with the service's page to ask the listener's lists of.
+    pub fn start(profile: &Path, lists: bool, spotify: bool, stop: &AtomicBool) -> Result<Page, String> {
         let browser = ytmusic::browser().ok_or(ytmusic::NO_BROWSER)?;
         std::fs::create_dir_all(profile).map_err(|error| error.to_string())?;
         // The window to sign in with has the folder: it is asked to close, for two browsers cannot share it.
@@ -980,7 +1062,7 @@ impl Page {
         let folder = profile.display().to_string().replace('/', "\\");
         let mut switches: Vec<String> = LIGHT.iter().map(ToString::to_string).collect();
         let mut given = None;
-        if !signed_in || spotify {
+        if !lists {
             // Only our page, steered by its own talk with us: no port.
             let ours = given::Given::new(&format!("{:08x}{:08x}", random(usize::MAX), random(usize::MAX)), spotify).map_err(|error| error.to_string())?;
             switches.retain(|switch| !["--app=", "--remote-debugging-port", "--window-size"].iter().any(|kind| switch.starts_with(kind)));
@@ -1105,57 +1187,39 @@ impl Page {
         if !id.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"-_".contains(&byte)) {
             return Err("that is no song".into());
         }
-        if let Some(given) = &self.given {
-            if !self.shown {
-                ytmusic::aside(self.pid);
-                self.shown = true;
-            }
-            self.began = Instant::now();
-            given.load(id, from, volume);
-            self.began = Instant::now();
-            return Ok(());
+        let given = self.given.as_ref().ok_or("this page plays nothing")?;
+        if !self.shown {
+            ytmusic::aside(self.pid);
+            self.shown = true;
         }
-        const THERE: &str = "(() => { const p = document.querySelector('#movie_player'); return !!(p && p.loadVideoById && p.getVideoData); })()";
-        if !self.at_home || self.run(THERE)? != Value::Bool(true) {
-            self.go(&format!("{SITE}/watch?v={id}"), THERE)?;
-        }
-        // The smallest picture there is: nobody sees it, and it is not worth fetching.
-        self.run(&format!("(() => {{ const p = document.querySelector('#movie_player'); p.setVolume({volume}); p.unMute && p.unMute(); p.setPlaybackQualityRange && p.setPlaybackQualityRange('tiny', 'tiny'); p.loadVideoById({{ videoId: '{id}', startSeconds: {from:.1}, suggestedQuality: 'tiny' }}); p.setVolume({volume}); p.playVideo(); }})()")).map(|_| ())
+        given.load(id, from, volume);
+        self.began = Instant::now();
+        Ok(())
     }
 
     fn seek(&mut self, to: f64) {
-        match &self.given {
-            Some(given) => given.tell(json!({ "do": "seek", "to": to })),
-            None => drop(self.run(&format!("document.querySelector('#movie_player').seekTo({to:.1}, true), 0"))),
+        if let Some(given) = &self.given {
+            given.tell(json!({ "do": "seek", "to": to }));
         }
     }
 
     fn play(&mut self, plays: bool) {
-        match &self.given {
-            Some(given) => {
-                if plays && !self.shown {
-                    ytmusic::aside(self.pid);
-                    self.shown = true;
-                }
-                given.tell(json!({ "do": if plays { "play" } else { "pause" } }));
+        if let Some(given) = &self.given {
+            if plays && !self.shown {
+                ytmusic::aside(self.pid);
+                self.shown = true;
             }
-            None => drop(self.run(if plays { "document.querySelector('#movie_player').playVideo(), 0" } else { "document.querySelector('#movie_player').pauseVideo(), 0" })),
+            given.tell(json!({ "do": if plays { "play" } else { "pause" } }));
         }
     }
 
     pub fn volume(&mut self, volume: u32) -> Result<(), String> {
-        if let Some(given) = &self.given {
-            given.tell(json!({ "do": "volume", "volume": volume }));
-            return Ok(());
-        }
-        self.run(&format!("document.querySelector('#movie_player').setVolume({volume}), 0")).map(|_| ())
+        self.given.as_ref().ok_or("this page plays nothing")?.tell(json!({ "do": "volume", "volume": volume }));
+        Ok(())
     }
 
     /// Lets go of what the page used to come up: its own litter, then the memory its processes do not touch.
     fn slim(&mut self) {
-        if self.socket.is_some() {
-            let _ = self.call("HeapProfiler.collectGarbage", json!({}));
-        }
         for pid in ytmusic::tree(self.pid, &crate::desktop::processes()) {
             unsafe {
                 if let Ok(process) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SET_QUOTA, false, pid) {
@@ -1180,7 +1244,7 @@ impl Page {
                 how["ad"] = json!(how["ad"] == true || how["at"].as_f64().unwrap_or(0.0) <= 0.0 && how["state"] != 0 && how["no"] != true && self.began.elapsed() > ADVERT_AFTER);
                 how
             }
-            None => serde_json::from_str(self.run(STANDS)?.as_str().unwrap_or("{}")).map_err(|error| error.to_string())?,
+            None => json!({}),
         };
         Ok(Stands { id: said["id"].as_str().unwrap_or_default().to_string(), state: said["state"].as_i64().unwrap_or(-1), seconds: said["at"].as_f64().unwrap_or(0.0), length: said["long"].as_f64().unwrap_or(0.0), advert: said["ad"] == true, refused: said["no"] == true })
     }
@@ -1390,6 +1454,23 @@ mod tests {
 
     fn playing(tube: &Tube) -> String {
         tube.inner().playing.as_ref().map(|song| song.title.clone()).unwrap_or_default()
+    }
+
+    #[test]
+    fn a_list_of_the_listeners_is_shown_as_it_last_came_while_a_song_plays() {
+        let tube = tube();
+        assert_eq!(tube.own("playlists", || Ok(vec![song(1)])).unwrap().len(), 1);
+        // Nothing plays: it is asked for anew, and one that fails is shown as it was.
+        assert_eq!(tube.own("playlists", || Ok(vec![song(1), song(2)])).unwrap().len(), 2);
+        assert_eq!(tube.own("playlists", || Err("no".into())).unwrap().len(), 2);
+        assert_eq!(tube.own("albums", || Err("no".into())), Err("no".to_string()));
+        // A song is picked and listened to: nothing is asked for any more, but for what never came.
+        tube.side.want(true);
+        tube.side.fill(&mut [0; 960], true);
+        tube.inner().load = Some(0.0);
+        assert!(tube.plays());
+        assert_eq!(tube.own("playlists", || panic!("asked for")).unwrap().len(), 2);
+        assert_eq!(tube.ask_own("FEmusic_liked_albums"), Err(NOT_NOW.to_string()));
     }
 
     #[test]

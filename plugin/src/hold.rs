@@ -5,7 +5,7 @@
 //! SDL's `SDL_GetGamepadButton` and `SDL_GetGamepadAxis`, `XInputGetState`, and for a keyboard `GetAsyncKeyState`. Each is answered here
 //! by a function that asks the real one and then edits the answer. The right stick is kept from the game so, too. Nothing of the game's own code is touched,
 //! only a pointer each: SDL's exports jump through a table of their own, and the other two stand in the
-//! runner's import table. They are put in when the panel is first shown and taken out with the plugin.
+//! import table of the runner (its program, or the library it is in Tequila's native version). They are put in when the panel is first shown and taken out with the plugin.
 //!
 //! What is wanted has to be asked for in every frame (`ask`): a game that stands still, or a plugin that
 //! stopped, has its buttons back a moment later. The plugin itself reads the pad from Windows and the keys from
@@ -358,10 +358,24 @@ unsafe fn image_size(module: *const c_void) -> Option<usize> {
     }
 }
 
-/// Where the runner's own program keeps the address of the function it imports by this name.
+/// Where the runner keeps the address of the function it imports by this name.
 pub unsafe fn import(wanted: &CStr) -> Option<*mut usize> {
+    unsafe { import_of(runner(), wanted) }
+}
+
+/// The module that reads the buttons. As a rule it is the program itself. In Tequila's native version the program is
+/// the game's own, made into one for Windows, and the runner is a library beside it.
+unsafe fn runner() -> *mut c_void {
+    let name: Vec<u16> = "tequila_native.dll\0".encode_utf16().collect();
     unsafe {
-        let base = GetModuleHandleW(std::ptr::null()).cast::<u8>();
+        let library = GetModuleHandleW(name.as_ptr());
+        if library.is_null() { GetModuleHandleW(std::ptr::null()) } else { library }
+    }
+}
+
+unsafe fn import_of(module: *mut c_void, wanted: &CStr) -> Option<*mut usize> {
+    unsafe {
+        let base = module.cast::<u8>();
         let size = image_size(base.cast())?;
         let inside = |rva: u32| rva != 0 && (rva as usize) < size;
         let header = base.add(base.add(0x3C).cast::<u32>().read_unaligned() as usize);
@@ -401,6 +415,22 @@ unsafe extern "system" {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_import_is_found_in_the_program_and_in_a_library() {
+        let name: Vec<u16> = "kernelbase.dll\0".encode_utf16().collect();
+        unsafe {
+            let (program, library) = (GetModuleHandleW(std::ptr::null()), GetModuleHandleW(name.as_ptr()));
+            // No Tequila here: the runner is the program.
+            assert_eq!(runner(), program);
+            for (module, wanted) in [(program, c"GetTickCount64"), (library, c"NtClose")] {
+                let place = import_of(module, wanted).unwrap() as usize;
+                assert!((module as usize..module as usize + image_size(module).unwrap()).contains(&place));
+                assert_ne!(*(place as *const usize), 0);
+                assert_eq!(import_of(module, c"NoSuchFunction"), None);
+            }
+        }
+    }
 
     #[test]
     fn the_game_sees_the_menus_button_held_and_not_the_presses_that_are_the_panels() {

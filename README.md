@@ -64,7 +64,7 @@ Settings, under **Music from**:
 | **Spotify Premium** | Your whole library: playlists, albums, podcasts, search | Premium, and a few minutes of [connecting](#connect-spotify-once-in-the-game) |
 | **Spotify Free** | Ready-made playlists, and any playlist by its link | A free account, signed in once. Spotify's ads play |
 | **YouTube Free** | Search, playlists, albums, podcasts, and any playlist by its link | YouTube's ads play |
-| **YouTube Premium** | The same, with your own playlists and liked songs | Your account, signed in once. *Not tried yet with a paying account* |
+| **YouTube Premium** | The same, with your own playlists and liked songs | Your account, signed in once. *Should play without ads; not tried yet with a paying account* |
 
 **Or connect nothing.** With Spotify Premium chosen and no account connected, the station plays whatever the Spotify app
 on your PC plays, with its cover, pause and next. You pick the music in the app then.
@@ -270,7 +270,9 @@ unlisted. Hold the button that selects on one you added to remove it.
 - **The first song takes about 6 to 25 seconds to start.** YouTube's own player for web pages is started for it, hidden,
   and closed again when you stop listening.
 - **Ads stay.** The mod does not touch them: they play in the car too, and the panel says so.
-- **Your own playlists** need **YouTube Premium** in *Music from* and a sign-in, once. Not tried yet with a paying account.
+- **Your own playlists** need **YouTube Premium** in *Music from* and a sign-in, once. They are fetched while no song plays, so
+  a list you changed on YouTube a moment ago can be shown as it was. The player gets
+  your login, so Premium should play without ads. Not tried yet with a paying account.
 - **Its rules.** YouTube's terms do not allow a player in the background or its sound without its picture, and this is
   both. The lists are read the way YouTube Music's own page reads them. Nothing is downloaded or saved. YouTube can stop
   this from working at any time, and if you sign in, the account is your own risk.

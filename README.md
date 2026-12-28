@@ -644,6 +644,11 @@ The short of [DISCLAIMER.md](DISCLAIMER.md), which is the one that counts:
 - Text shaping for scripts such as Arabic or Persian is not done yet: such titles may show with
   unjoined letters.
 
+## Looking for something else?
+
+[GTA6 Custom Radio](https://github.com/kunaiss/GTA-6-Custom-Radio-Station) by kunaiss plays Plex, Subsonic, SoundCloud and live
+radio, and can put several stations of your own on the wheel. AuxVI's cover panel is coming to it too.
+
 ## Credits and licence
 
 - ViceRadio by EmberReD: the radio game layer this is

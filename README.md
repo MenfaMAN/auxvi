@@ -10,7 +10,9 @@
 
 **[Watch the film (2:41)](https://youtu.be/J1ej7JA5rho)** · **[How to install (53 s)](https://youtu.be/WigmlOBnSEs)** · [Short](https://youtube.com/shorts/lzcNYKhkp1g) · [Saving a song from the radio (12 s)](https://youtube.com/shorts/YO6rfU5Qx7M)
 
-[![Watch the film: your playlists on GTA VI's radio, in the car and on foot](docs/media/film-0100.jpg)](https://youtu.be/J1ej7JA5rho)
+[![AuxVI in the game: the radio menu opens on the library, a song is picked, and it plays on the car's radio](docs/media/top.webp)](https://youtu.be/J1ej7JA5rho)
+
+*20 seconds of it, without the sound. Press the picture for the film with it.*
 
 Most Spotify mods add a station that plays whatever the desktop app is playing: to change the playlist you
 leave the game. **AuxVI puts the library itself in the radio menu.** Hold D-pad Left on the Spotify station

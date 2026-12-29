@@ -24,12 +24,13 @@ pub enum Kind {
     Clancy,
     Tequila,
     VictoryBogdy,
+    Darner,
 }
 
 /// The engines' file names. larp.exe is shared: `kind_of_larp` tells whose it is.
 /// Vodka Continued comes before VODKA: it is unpacked over an old VODKA folder, whose vodka.exe then
 /// stays behind unused.
-const ENGINES: [(&str, Kind); 7] = [
+const ENGINES: [(&str, Kind); 8] = [
     ("vodka-continued.exe", Kind::VodkaContinued),
     ("vodka.exe", Kind::Vodka),
     ("larp.exe", Kind::Larp),
@@ -37,6 +38,8 @@ const ENGINES: [(&str, Kind); 7] = [
     ("clancy.exe", Kind::Clancy),
     ("tequila.exe", Kind::Tequila),
     ("victory-amd.exe", Kind::VictoryBogdy),
+    // One program that unpacks the engine into `native` below itself; loader and plugins go beside this one.
+    ("darner.exe", Kind::Darner),
 ];
 
 /// Programs and scripts that start an engine: they stand beside it or one folder above it.
@@ -49,7 +52,7 @@ pub const BOGDY_LAUNCHER: &str = "victory-bogdy-launcher.exe";
 const BOGDY_VERSIONS: &str = "VIctoryBogdy\\launcher\\versions";
 
 /// For the lines that say what was looked for.
-pub const NAMES: &str = "vodka-continued.exe, vodka.exe, larp.exe, clancy.exe, tequila.exe, victory-amd.exe";
+pub const NAMES: &str = "vodka-continued.exe, vodka.exe, larp.exe, clancy.exe, tequila.exe, victory-amd.exe, darner.exe";
 
 /// The engine of a folder.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -70,6 +73,7 @@ impl Engine {
             Kind::Clancy => "Clancy",
             Kind::Tequila => "Tequila",
             Kind::VictoryBogdy => "victory-bogdy",
+            Kind::Darner => "Darner",
         }
     }
 }

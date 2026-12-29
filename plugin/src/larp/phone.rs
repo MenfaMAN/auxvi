@@ -11,6 +11,7 @@ use crate::vicehook;
 type GetGameUi = extern "system" fn(*mut c_void, u32) -> i32;
 type AppAdd = extern "system" fn(u64, *const c_char, *const c_char, u64, *mut u32) -> i32;
 type AppPoll = extern "system" fn(u64, u32, *mut u32) -> i32;
+type AppRemove = extern "system" fn(u64, u32) -> i32;
 type IsOpen = extern "system" fn(u64, *mut i32) -> i32;
 type OverlaySet = extern "system" fn(u64, u32, i32, *const c_char) -> i32;
 type CallState = extern "system" fn(u64, *mut [u32; 8]) -> i32;
@@ -22,6 +23,7 @@ const TABLE_SIZE: usize = 752;
 const AVAILABLE: usize = 8;
 const CTX: usize = 16;
 const APP_ADD: usize = 144;
+const APP_REMOVE: usize = 152;
 const IS_OPEN: usize = 336;
 const APP_POLL: usize = 384;
 const CALL_STATE: usize = 504;
@@ -601,7 +603,7 @@ impl Picture {
         if pixels.len() != width as usize * height as usize * 4 {
             return None;
         }
-        let (key, name) = super::sprite::give(name, width, height, pixels)?;
+        let (key, name, _) = super::sprite::give(name, width, height, pixels, super::sprite::Fit::Whole)?;
         Some(Picture { key, name })
     }
 }
@@ -643,6 +645,15 @@ pub fn add_tile(name: &str, label: &str, icon: Picture) -> Option<(u32, i32)> {
     let mut id = 0u32;
     let status = add(ctx, name.as_ptr(), label.as_ptr(), icon.key, &mut id);
     ((status == OK || status == NOT_NOW) && id != 0).then_some((id, status))
+}
+
+/// Takes the tile numbered `id` off the phone's home screen. True when VISE did.
+pub fn remove_tile(id: u32) -> bool {
+    let Some((ctx, remove)) = entry(APP_REMOVE) else {
+        return false;
+    };
+    let remove: AppRemove = function(remove);
+    remove(ctx, id) == OK
 }
 
 /// Whether the tile numbered `id` was opened since this was last asked.

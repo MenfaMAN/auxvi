@@ -151,7 +151,7 @@ pub struct Layout {
     pub near: &'static [&'static str],
 }
 
-pub const LAYOUTS: [Layout; 8] = [
+pub const LAYOUTS: [Layout; 9] = [
     Layout {
         name: "Vodka Continued",
         root: "vodka-continued",
@@ -188,6 +188,7 @@ pub const LAYOUTS: [Layout; 8] = [
     Layout { name: "A larp build", root: "some-larp", engine: "some-larp/bin", files: &[("some-larp/bin/larp.exe", "engine"), ("some-larp/start.cmd", "script")], near: &["some-larp/data"] },
     Layout { name: "Clancy", root: "clancy", engine: "clancy/bin", files: &[("clancy/Clancy Launcher.exe", "launcher"), ("clancy/bin/clancy.exe", "engine")], near: &["clancy/data"] },
     Layout { name: "Tequila", root: "tequila", engine: "tequila", files: &[("tequila/tequila-launcher.exe", "launcher"), ("tequila/tequila.exe", "engine")], near: &["tequila/logs"] },
+    Layout { name: "Darner", root: "darner", engine: "darner", files: &[("darner/darner.exe", "engine"), ("darner/native/darner-native.exe", "engine"), ("darner/native/darner_native.dll", "engine")], near: &["darner/native"] },
     Layout {
         name: "victory-bogdy",
         root: "VIctoryBogdy",

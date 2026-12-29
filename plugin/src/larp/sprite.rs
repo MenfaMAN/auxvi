@@ -3,7 +3,7 @@
 //! call. Nothing is drawn over the game from outside, so frame generation sees it as any other game UI.
 
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use super::hash::name_hash;
@@ -18,6 +18,8 @@ const DRAW_SPRITE: u64 = 0x9F47_B86C_D5A2_8148;
 pub struct Picture {
     key: u64,
     name: u32,
+    /// The painting is this part of the picture's width and height, from the left and the top: see `Fit`.
+    painted: [f32; 2],
 }
 
 impl Picture {
@@ -27,8 +29,72 @@ impl Picture {
         if pixels.len() != width as usize * height as usize * 4 {
             return None;
         }
-        let (key, name) = give(name, width, height, pixels)?;
-        Some(Picture { key, name })
+        let (key, name, painted) = give(name, width, height, pixels, Fit::Margin)?;
+        Some(Picture { key, name, painted })
+    }
+}
+
+/// Darner knows a picture by where it lies in memory and how large it is, and forgets one only 600 frames after it
+/// was last shown. A new painting often comes to lie where an old one lay: with the same size the old one was
+/// shown again (the highlight moved over the panel and the page under it stayed). So there every painting is a
+/// few pixels wider and taller, by `OTHER_SIZES` numbers in turn: more than are painted in 600 frames.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) enum Fit {
+    /// The last column and row are repeated, and left out when it is drawn.
+    Margin,
+    /// It is drawn whole, by the game itself (on the phone): the painting is stretched by as much.
+    Whole,
+}
+
+const WIDER: u32 = 24;
+const TALLER: u32 = 25;
+const OTHER_SIZES: u32 = WIDER * TALLER;
+/// What is smaller is given once and stays (the icons).
+const LEAST: u32 = 300;
+
+/// How much wider and taller painting number `count` is.
+fn more(count: u32) -> [u32; 2] {
+    [count % WIDER, count / WIDER % TALLER]
+}
+
+fn on_darner() -> bool {
+    static THERE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *THERE.get_or_init(|| crate::hold::is_loaded("darner_native.dll"))
+}
+
+impl Fit {
+    fn fitted(self, [width, height]: [u32; 2], pixels: &[u8], [right, below]: [u32; 2]) -> Vec<u8> {
+        let (row, wide) = (width as usize * 4, (width + right) as usize * 4);
+        let mut all = Vec::with_capacity(wide * (height + below) as usize);
+        match self {
+            Fit::Margin => {
+                for line in pixels.chunks_exact(row) {
+                    all.extend_from_slice(line);
+                    (0..right).for_each(|_| all.extend_from_slice(&line[row - 4..]));
+                }
+                let last = all.len() - wide;
+                (0..below).for_each(|_| all.extend_from_within(last..last + wide));
+            }
+            Fit::Whole => {
+                // Where each pixel comes from: the one before, the one after, and how much of that one (of 256).
+                let from = |size: u32, more: u32| -> Vec<(usize, usize, u32)> {
+                    let step = size as f32 / (size + more) as f32;
+                    let place = |at: u32| ((at as f32 + 0.5) * step - 0.5).clamp(0.0, (size - 1) as f32);
+                    (0..size + more).map(place).map(|at| (at as usize, (at as usize + 1).min(size as usize - 1), (at.fract() * 256.0) as u32)).collect()
+                };
+                let across = from(width, right);
+                for (above, under, down) in from(height, below) {
+                    let (above, under) = (&pixels[above * row..][..row], &pixels[under * row..][..row]);
+                    for &(left, next, part) in &across {
+                        for color in 0..4 {
+                            let mix = |line: &[u8]| u32::from(line[left * 4 + color]) * (256 - part) + u32::from(line[next * 4 + color]) * part;
+                            all.push(((mix(above) * (256 - down) + mix(under) * down + 0x8000) >> 16) as u8);
+                        }
+                    }
+                }
+            }
+        }
+        all
     }
 }
 
@@ -81,9 +147,15 @@ pub fn replace_in_place(on: bool) {
 /// Gives the game the pixels as the picture `name` and says which of the game's pictures (key, name) is
 /// to be drawn for it from now on. None: not taken, or every picture behind the name was drawn a moment
 /// ago and the painting has to be offered again at the next frame (what is held stays good to draw).
-pub(super) fn give(name: &str, width: u32, height: u32, pixels: &[u8]) -> Option<(u64, u32)> {
+///
+/// The third is the part of the picture's width and height that is the painting.
+pub(super) fn give(name: &str, width: u32, height: u32, pixels: &[u8], fit: Fit) -> Option<(u64, u32, [f32; 2])> {
+    static COUNT: AtomicU32 = AtomicU32::new(0);
+    if pixels.is_empty() || width == 0 {
+        return None;
+    }
     if IN_PLACE.load(Ordering::SeqCst) {
-        return vise::picture(name, width, height, pixels).map(|key| (key, name_hash(name)));
+        return vise::picture(name, width, height, pixels).map(|key| (key, name_hash(name), [1.0; 2]));
     }
     let mut names = NAMES.lock().ok()?;
     let at = names.iter().position(|held| held.name == name).unwrap_or_else(|| {
@@ -102,9 +174,16 @@ pub(super) fn give(name: &str, width: u32, height: u32, pixels: &[u8]) -> Option
     };
     held.waits = false;
     let under = under(name, turn);
-    let key = vise::picture(&under, width, height, pixels)?;
+    let [right, below] = if on_darner() && width.max(height) >= LEAST { more(COUNT.fetch_add(1, Ordering::Relaxed)) } else { [0, 0] };
+    let key = if right + below == 0 {
+        vise::picture(&under, width, height, pixels)
+    } else {
+        vise::picture(&under, width + right, height + below, &fit.fitted([width, height], pixels, [right, below]))
+    }?;
+    let part = |of: u32, more: u32| if fit == Fit::Margin { of as f32 / (of + more) as f32 } else { 1.0 };
+    let painted = [part(width, right), part(height, below)];
     let given = Turn { key, name: name_hash(&under), drawn: None, small: false };
-    let answer = (given.key, given.name);
+    let answer = (given.key, given.name, painted);
     held.current = turn;
     if turn < held.turns.len() {
         held.turns[turn] = given;
@@ -205,10 +284,10 @@ pub fn draw(picture: Picture, [x, y, w, h]: [f32; 4], color: [u8; 4], uv: [f32; 
         u64::from(color[1]),
         u64::from(color[2]),
         u64::from(color[3]),
-        real(uv[0]),
-        real(uv[1]),
-        real(uv[2]),
-        real(uv[3]),
+        real(uv[0] * picture.painted[0]),
+        real(uv[1] * picture.painted[1]),
+        real(uv[2] * picture.painted[0]),
+        real(uv[3] * picture.painted[1]),
     ];
     vicehook::native(DRAW_SPRITE, &cells);
     drawn(picture.key, picture.name);
@@ -231,6 +310,33 @@ mod tests {
         assert_eq!(turn_for(&[ms(120), ms(0)], 3, REST), Some(2));
         // One left alone long enough is taken again before a third is made.
         assert_eq!(turn_for(&[ms(500), ms(0)], 3, REST), Some(0));
+    }
+
+    #[test]
+    fn no_two_paintings_near_each_other_have_the_same_size() {
+        let sizes: std::collections::HashSet<_> = (7..7 + OTHER_SIZES).map(more).collect();
+        assert_eq!(sizes.len(), OTHER_SIZES as usize);
+        // The phone's page is painted at most every 80 ms: what 600 frames of a game at 30 a second have room for.
+        assert!(OTHER_SIZES > 600 / 30 * 1000 / 80);
+    }
+
+    #[test]
+    fn a_painting_with_a_margin_is_as_it_was() {
+        let pixels: Vec<u8> = (0..16).collect();
+        let all = Fit::Margin.fitted([2, 2], &pixels, [1, 2]);
+        let [first, second] = [[&pixels[..8], &pixels[4..8]].concat(), [&pixels[8..], &pixels[12..]].concat()];
+        assert_eq!(all, [&first[..], &second, &second, &second].concat());
+    }
+
+    #[test]
+    fn a_painting_that_is_drawn_whole_keeps_its_corners_and_its_colours() {
+        let pixels: Vec<u8> = (0..20 * 30).flat_map(|at| if at % 20 < 10 { [200, 40, 0, 255] } else { [10, 90, 250, 255] }).collect();
+        let all = Fit::Whole.fitted([20, 30], &pixels, [5, 3]);
+        assert_eq!(all.len(), 25 * 33 * 4);
+        let at = |x: usize, y: usize| &all[(y * 25 + x) * 4..][..4];
+        for y in [0, 16, 32] {
+            assert_eq!((at(0, y), at(11, y), at(13, y), at(24, y)), (&[200, 40, 0, 255][..], &[200, 40, 0, 255][..], &[10, 90, 250, 255][..], &[10, 90, 250, 255][..]));
+        }
     }
 
     #[test]

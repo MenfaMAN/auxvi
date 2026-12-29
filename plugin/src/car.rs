@@ -749,6 +749,7 @@ impl Car {
         let phone = self.phone.get_or_insert_with(|| Phone::new(self.covers.clone()));
         phone.set_player(side);
         phone.first = !self.prefs.chosen && self.demo.is_none() && !self.library.connected();
+        phone.tube = self.prefs.window();
         let asked = phone.frame(keyboard, config, &library, now, Look::of(&self.prefs), self.tuned);
         // The tile that was opened says which service is wanted.
         let wanted = phone.take_wanted();
@@ -1102,6 +1103,13 @@ impl Car {
             (if forward { "Next" } else { "Previous" }).to_string()
         };
         let volume = |up: bool| format!("Volume {}", sound.step_volume(up));
+        let seek = |on: bool| {
+            if sound.seek_by(if on { config.seek_seconds } else { -config.seek_seconds }) {
+                format!("{}{} s  -  {}", if on { '+' } else { '-' }, config.seek_seconds, time(&sound.now()))
+            } else {
+                if sound.is_window() { "YouTube Music does not let this be moved in" } else { "The Spotify app does not let this be moved in" }.to_string()
+            }
+        };
         let mut said = None;
         for act in acts {
             let told = match act {
@@ -1110,6 +1118,7 @@ impl Car {
                 Act::Pause => self.ask(Asked::Pause, config),
                 Act::Track(next) => Some(skip(next)),
                 Act::Volume(up) => Some(volume(up)),
+                Act::Seek(on) => Some(seek(on)),
                 Act::Shown | Act::Entered | Act::Moved | Act::HandedBack | Act::Gone(_) => None,
             };
             vicehook::log(&format!("Spotify: panel: {act:?}: on {:?}", grid::stop(&self.browser, &self.lists())));
@@ -1126,12 +1135,7 @@ impl Car {
             } else if key == config.play_pause && !typing {
                 said = self.ask(Asked::Pause, config);
             } else if key == config.back || key == config.forward {
-                let forward = key == config.forward;
-                said = Some(if sound.seek_by(if forward { config.seek_seconds } else { -config.seek_seconds }) {
-                    format!("{}{} s  -  {}", if forward { '+' } else { '-' }, config.seek_seconds, time(&sound.now()))
-                } else {
-                    if sound.is_window() { "YouTube Music does not let this be moved in" } else { "The Spotify app does not let this be moved in" }.to_string()
-                });
+                said = Some(seek(key == config.forward));
             }
         }
         said

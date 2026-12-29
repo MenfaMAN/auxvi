@@ -380,7 +380,7 @@ mod tests {
         assert!(none.next_step().starts_with("Choose the folder of the program you start the game with"));
         let empty = Folder::new("checks-empty");
         let wrong = look(&empty, false, Some("1.0.0"));
-        assert_eq!(wrong.checks()[0], line(Mark::Bad, "None of these is in this folder or near it: vodka-continued.exe, vodka.exe, larp.exe, clancy.exe, tequila.exe, victory-amd.exe."));
+        assert_eq!(wrong.checks()[0], line(Mark::Bad, "None of these is in this folder or near it: vodka-continued.exe, vodka.exe, larp.exe, clancy.exe, tequila.exe, victory-amd.exe, darner.exe."));
         assert_eq!(wrong.blocker(), Some(Fail::NoGame));
         assert!(!wrong.can_remove());
     }

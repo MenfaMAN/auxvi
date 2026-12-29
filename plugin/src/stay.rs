@@ -57,6 +57,9 @@ const STOOD_STILL: Duration = Duration::from_millis(500);
 const TAKE_OVER: Duration = Duration::from_millis(300);
 /// Two presses of Y within this time are one asking for the previous track.
 const TWICE: Duration = Duration::from_millis(350);
+/// Y and a trigger kept down move on in the song this often. Slower than the volume: each is a step of seconds, and a
+/// player told more often answers late.
+const SEEK_EVERY: Duration = Duration::from_millis(500);
 /// How much of the panel is left at the end of its fading.
 const FADED: f32 = 0.2;
 
@@ -319,6 +322,8 @@ pub enum Act {
     Pause,
     Track(bool),
     Volume(bool),
+    /// On (true) or back in what plays, by one step.
+    Seek(bool),
     /// The radio menu is the game's again, the panel under it.
     HandedBack,
     Gone(Why),
@@ -381,6 +386,8 @@ pub struct Stay {
     before: Option<Place>,
     /// Y was pressed once: when. A second press soon after makes it the previous track.
     y: Option<Instant>,
+    /// RT (true) or LT pulled while Y was held, as `Pad::trigger` has it for B.
+    seek: Option<(bool, Instant, bool)>,
 }
 
 impl Stay {
@@ -411,7 +418,7 @@ impl Stay {
             _ if self.letting_go => Told { hidden: PANELS | hold::LEFT, menu: false, stick: Stick::Seen, triggers: false },
             _ => Told::default(),
         };
-        Told { triggers: self.pad.trigger.is_some(), ..told }
+        Told { triggers: self.pad.trigger.is_some() || self.seek.is_some(), ..told }
     }
 
     /// The listener is in the panel and the menu's button is not held for it: a press of it is a step.
@@ -492,9 +499,11 @@ impl Stay {
         Vec::new()
     }
 
-    /// X, Y, and on a pad B with a trigger: what they do to what plays, in the panel and before it.
+    /// X, Y, and on a pad B or Y with a trigger: what they do to what plays, in the panel and before it.
     fn playing(&mut self, input: &Input, now: Instant) -> Vec<Act> {
         let mut acts: Vec<Act> = input.x.then_some(Act::Pause).into_iter().collect();
+        // Before Y alone is looked at: with a trigger it is no next track.
+        acts.extend(self.seeking(input, now));
         acts.extend(self.y(input, now));
         if self.phase == Phase::Peek && input.pad {
             let b: Vec<Button> = input.fresh.iter().filter_map(|key| button(*key, true)).filter(|button| *button == Button::Back).collect();
@@ -516,7 +525,31 @@ impl Stay {
             self.y = Some(now);
             return None;
         }
-        self.y.take_if(|at| now.duration_since(*at) >= TWICE).map(|_| Act::Track(true))
+        // Still down it may yet get a trigger.
+        let down = (input.down)(keys::PAD_Y);
+        self.y.take_if(|at| !down && now.duration_since(*at) >= TWICE).map(|_| Act::Track(true))
+    }
+
+    /// Y held and RT pulled: on in the song; LT: back; and again while both are kept down. A trigger that was down
+    /// before Y is the listener driving, and a short Y then the next track: it counts once Y is held for longer.
+    fn seeking(&mut self, input: &Input, now: Instant) -> Option<Act> {
+        let key = |on: bool| if on { keys::PAD_RT } else { keys::PAD_LT };
+        let held = (input.down)(keys::PAD_Y);
+        self.seek = self.seek.filter(|(on, _, before)| (input.down)(key(*on)) && (held || !before));
+        if !held || self.pad.held.is_some() {
+            return None;
+        }
+        let fresh = [true, false].into_iter().find(|on| input.fresh.contains(&key(*on))).map(|on| (on, false));
+        let taken = || self.y.filter(|at| now.duration_since(*at) >= TAKE_OVER).and_then(|_| [true, false].into_iter().find(|on| (input.down)(key(*on)))).map(|on| (on, true));
+        if let Some((on, before)) = fresh.or_else(taken) {
+            (self.y, self.seek) = (None, Some((on, now + SEEK_EVERY, before)));
+            return Some(Act::Seek(on));
+        }
+        let (on, at, before) = self.seek?;
+        (now >= at).then(|| {
+            self.seek = Some((on, now + SEEK_EVERY, before));
+            Act::Seek(on)
+        })
     }
 
     fn enter(&mut self, browser: &mut Browser, library: &Library, input: &Input, holding: bool, now: Instant) -> Vec<Act> {
@@ -538,7 +571,7 @@ impl Stay {
         self.let_go = None;
         // Pressed once and the menu let go before it was known to be no double press: it is the next track.
         let next = self.y.take().filter(|_| why == Why::LetGo).map(|_| Act::Track(true));
-        (self.phase, self.pad, self.closes_at, self.before) = (Phase::Away, Pad::default(), None, None);
+        (self.phase, self.pad, self.closes_at, self.before, self.seek) = (Phase::Away, Pad::default(), None, None, None);
         if shown { next.into_iter().chain([Act::Gone(why)]).collect() } else { Vec::new() }
     }
 

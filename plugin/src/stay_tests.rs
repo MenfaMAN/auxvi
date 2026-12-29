@@ -716,6 +716,45 @@ fn y_once_is_the_next_track_and_twice_the_previous_one_held_open_and_inside() {
     assert_eq!(drive.acts.iter().filter(|act| **act == Act::Track(true)).count(), 1, "{:?}", drive.acts);
 }
 
+#[test]
+fn y_with_a_trigger_moves_in_the_song_and_is_no_next_track() {
+    const RT: u32 = keys::PAD_RT;
+    const LT: u32 = keys::PAD_LT;
+    const Y: u32 = keys::PAD_Y;
+    let heard = |drive: &Drive| drive.acts.iter().copied().filter(|act| matches!(act, Act::Seek(_) | Act::Track(_) | Act::Volume(_))).collect::<Vec<_>>();
+    for inside in [false, true] {
+        let mut drive = Drive::on_a_pad();
+        drive.press(L).wait(700);
+        if inside {
+            drive.tap(&[RS]);
+        }
+        // However long Y was down before the trigger; and Y let go last or first, nothing more comes of it.
+        for before in [60, 900] {
+            drive.acts.clear();
+            drive.press(Y).wait(before).press(RT).wait(60);
+            assert_eq!((heard(&drive), drive.stay.told().triggers), (vec![Act::Seek(true)], true));
+            drive.let_go(RT).wait(60).tap(&[LT]).let_go(Y).wait(800);
+            assert_eq!((heard(&drive), drive.stay.told().triggers, drive.stay.is_inside()), (vec![Act::Seek(true), Act::Seek(false)], false, inside));
+        }
+        drive.acts.clear();
+        drive.press(Y).wait(60).press(RT).wait(1150).let_go(Y).wait(60);
+        assert_eq!((heard(&drive), drive.stay.told().triggers), (vec![Act::Seek(true); 3], true), "kept down it goes on, and the car does not feel the trigger until it is let go");
+        drive.let_go(RT).wait(800);
+        assert_eq!((heard(&drive).len(), drive.stay.told().triggers), (3, false));
+        // Driving, the gas down: a short Y is the next track; held on it moves, and the car has the gas back with Y up.
+        drive.acts.clear();
+        drive.press(RT).wait(300).tap(&[Y]).wait(400);
+        assert_eq!((heard(&drive), drive.stay.told().triggers), (vec![Act::Track(true)], false));
+        drive.press(Y).wait(450);
+        assert_eq!((heard(&drive), drive.stay.told().triggers), (vec![Act::Track(true), Act::Seek(true)], true));
+        drive.let_go(Y).wait(800);
+        assert_eq!((heard(&drive).len(), drive.stay.told().triggers), (2, false));
+        // B's volume is as it was.
+        drive.let_go(RT).wait(60).press(PB).wait(60).press(RT).wait(60).let_go(RT).let_go(PB).wait(100);
+        assert_eq!(heard(&drive)[2..], [Act::Volume(true)]);
+    }
+}
+
 /// Pushed down the right stick opens nothing, and does not leave the radio either.
 #[test]
 fn on_a_pad_the_stick_opens_the_panel_pressed_and_not_pushed() {

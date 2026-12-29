@@ -5,7 +5,7 @@
 //! SDL's `SDL_GetGamepadButton` and `SDL_GetGamepadAxis`, `XInputGetState`, and for a keyboard `GetAsyncKeyState`. Each is answered here
 //! by a function that asks the real one and then edits the answer. The right stick is kept from the game so, too. Nothing of the game's own code is touched,
 //! only a pointer each: SDL's exports jump through a table of their own, and the other two stand in the
-//! import table of the runner (its program, or the library it is in Tequila's native version). They are put in when the panel is first shown and taken out with the plugin.
+//! import table of the runner (its program, or the library it is in Tequila's native version and in Darner). They are put in when the panel is first shown and taken out with the plugin.
 //!
 //! What is wanted has to be asked for in every frame (`ask`): a game that stands still, or a plugin that
 //! stopped, has its buttons back a moment later. The plugin itself reads the pad from Windows and the keys from
@@ -363,14 +363,23 @@ pub unsafe fn import(wanted: &CStr) -> Option<*mut usize> {
     unsafe { import_of(runner(), wanted) }
 }
 
-/// The module that reads the buttons. As a rule it is the program itself. In Tequila's native version the program is
-/// the game's own, made into one for Windows, and the runner is a library beside it.
+/// Runners that are a library: the program is then the game's own, made into one for Windows (Tequila's native
+/// version, and Darner).
+const LIBRARIES: [&str; 2] = ["tequila_native.dll", "darner_native.dll"];
+
+/// The module that reads the buttons. As a rule it is the program itself.
 unsafe fn runner() -> *mut c_void {
-    let name: Vec<u16> = "tequila_native.dll\0".encode_utf16().collect();
-    unsafe {
-        let library = GetModuleHandleW(name.as_ptr());
-        if library.is_null() { GetModuleHandleW(std::ptr::null()) } else { library }
-    }
+    LIBRARIES.iter().map(|name| module(name)).find(|library| !library.is_null()).unwrap_or_else(|| unsafe { GetModuleHandleW(std::ptr::null()) })
+}
+
+/// A library of this name in the game's process; null without one.
+fn module(name: &str) -> *mut c_void {
+    let name: Vec<u16> = name.encode_utf16().chain([0]).collect();
+    unsafe { GetModuleHandleW(name.as_ptr()) }
+}
+
+pub fn is_loaded(library: &str) -> bool {
+    !module(library).is_null()
 }
 
 unsafe fn import_of(module: *mut c_void, wanted: &CStr) -> Option<*mut usize> {
@@ -421,7 +430,7 @@ mod tests {
         let name: Vec<u16> = "kernelbase.dll\0".encode_utf16().collect();
         unsafe {
             let (program, library) = (GetModuleHandleW(std::ptr::null()), GetModuleHandleW(name.as_ptr()));
-            // No Tequila here: the runner is the program.
+            // Neither Tequila nor Darner here: the runner is the program.
             assert_eq!(runner(), program);
             for (module, wanted) in [(program, c"GetTickCount64"), (library, c"NtClose")] {
                 let place = import_of(module, wanted).unwrap() as usize;

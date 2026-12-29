@@ -46,7 +46,7 @@ and your playlists, albums, podcasts and search open right under the radio bar.
 
 ![Saving a song of GTA VI's own radio to Spotify's Liked Songs](docs/media/catch.gif)
 
-Works with Vodka Continued, LarpCity, larp-more-better, Clancy, Tequila, victory-bogdy and VODKA: [what was seen on each](#what-you-need).
+Works with Vodka Continued, LarpCity, larp-more-better, Clancy, Tequila, Darner, victory-bogdy and VODKA: [what was seen on each](#what-you-need).
 
 *AuxVI was called "Spotify for GTA VI" up to 0.4.0. Same mod, same files: install over the old one and your
 settings and login stay.*
@@ -73,7 +73,7 @@ on your PC plays, with its cover, pause and next. You pick the music in the app 
 
 **With the set-up program.** Take `AuxVI-Setup.exe` from
 [Releases](https://github.com/MenfaMAN/auxvi/releases/latest) and run it with the game closed. It finds the
-program you start the game with (Vodka Continued, VODKA, LarpCity, larp-more-better, Clancy, Tequila, victory-bogdy), or you
+program you start the game with (Vodka Continued, VODKA, LarpCity, larp-more-better, Clancy, Tequila, Darner, victory-bogdy), or you
 show it the folder. It says what is there and what is missing, fetches the VISE loader if you have none, and
 installs, updates or removes the mod. One small window, no admin rights.
 Windows will warn that it does not know the publisher: the program is not signed (a certificate costs
@@ -391,6 +391,7 @@ on D-pad Left opens its radio menu there too.
 | `Y` | `PageDown` | Next track |
 | `Y` twice | `PageUp` | Back to the song's start; near its start, the song before |
 | hold `B` + `RT` / `LT` | `]` `[` | Louder / quieter |
+| hold `Y` + `RT` / `LT` | `.` `,` | 10 seconds on / back in the song |
 | `X`, on one of the game's own stations | `/` (menu open or not) | Save the song that plays to your Liked Songs |
 | *In the panel, Left still held* | | |
 | right stick | arrows | Move (keep it pushed to keep moving) |
@@ -400,6 +401,7 @@ on D-pad Left opens its radio menu there too.
 | let go of D-pad left | hold `Backspace` | Close from anywhere |
 | `Y` / `Y` twice | `PageDown` `PageUp` | Next / previous track |
 | hold `B` + `RT` / `LT` | `]` `[` | Louder / quieter |
+| hold `Y` + `RT` / `LT` | `.` `,` | 10 seconds on / back in the song |
 | hold `A` on a song | hold `Enter` | Add it to the queue |
 | hold `B` | hold Left arrow | Back to the game's radio menu |
 
@@ -407,7 +409,7 @@ on D-pad Left opens its radio menu there too.
 
 While you are in the panel the game's radio menu stays open, with the world slowed behind it, until you leave
 the panel. The D-pad, the right stick, `A`, `B`, `X`, `Y`, `LB` and `RB` are kept from the game meanwhile; the triggers
-(but for the volume, with `B`) and the left stick are not. Opened with a keyboard, the panel goes by itself a moment after you picked
+(but for `B` and `Y` with them) and the left stick are not. Opened with a keyboard, the panel goes by itself a moment after you picked
 something to play, after 10 seconds without a press (Settings, "Closes by itself": 5 s, 10 s, 20 s, Until closed), and when
 you tune away, leave the car or open the pause menu.
 
@@ -461,7 +463,8 @@ take up to a quarter of a minute.
   | **Vice Mods VI** (vicemods6.com's app, which starts VODKA with its own VISE Menu) | The same four, with DLSS frame generation still running, and the app's volume given back when the game is closed. Not tried there: the controller, your own library, lyrics. |
   | **victory-bogdy** 2.5.0 | A build of 0.9.0 shortly before its release, with YouTube Free: the station on the radio, the panel, a playlist picked and played, next track. **3.1.1, the current one, starts on AMD cards only and was not tried: there is no such card here.** With earlier versions: The same four, with DLSS frame generation still running (seen with the build before 0.3.0). Its engine loads its own ViceHook first, so the plugin's lines are in `mods\ViceHook.log`. Not tried there: the controller, your own library, lyrics. |
   | **larp-more-better** 0.9.0 and 0.8.1 | On 0.9.0, with VISE 1.1.0 (older VISE does not work there): a build of 0.9.1 shortly before its release, with YouTube Free: the station and its logo on the radio, the panel, a playlist picked and played, next track. On 0.8.1: a build of 0.9.0 shortly before its release, with YouTube Free: the station on the radio, the panel, a playlist picked and played, next track. Before that: 0.7.0 with VISE 0.9.10, put in by the set-up program: your own library in the panel, its sound in the car, next track, a song added to the queue from outside the game, and catching a song from the game's radio. The station's name line under its tile stays empty there. Not tried: the controller, lyrics, frame generation switched on (the runner starts with it off). |
-  | **Tequila** 0.7.1 and 0.5.2 | 0.9.0 with YouTube Free: the station on the radio, the panel, a playlist picked and played, next track. With earlier versions: From 0.3.1: the same four, with its spin fix on and its engine started directly. Not tried there: a start through its launcher, the controller, lyrics, frame generation switched on. |
+  | **Darner** 2026.12.28.01 and 2026.12.27.01 | 0.10.3 with YouTube Free and VISE 1.2.1: the station on the radio, the panel, a playlist picked and played past the first minute, the app on the phone. Tried with the keyboard and a scripted controller, not with a real one. |
+  | **Tequila** 0.7.1 and 0.5.2 | 0.9.0 with YouTube Free: the station on the radio, the panel, a playlist picked and played, next track. With earlier versions: From 0.3.1: the same four, with its spin fix on and its engine started directly. Not tried there by us: a start through its launcher, lyrics, frame generation switched on. In its native version two players use the panel with a DualSense since 0.10.2. |
   | **Clancy** 2.1.0 and 1.11.0 | 0.9.1 on 2.1.0 (a build shortly before its release) and 0.9.0 on 1.11.0, with YouTube Free: the station on the radio, the panel, a playlist picked and played, next track. With earlier versions: The same four (seen with the build 0.3.1 is made from). Not tried there: its launcher, the controller, lyrics, frame generation switched on. |
 
   It talks to the game through VISE, and VISE also runs on CNF-Larp, DILIH, Jaxe, Sousa, LARPSLOP,

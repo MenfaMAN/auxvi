@@ -64,7 +64,7 @@ fn play(steps: &str) {
 
 pub fn start() {
     // The helpers load this library too, before the game does anything: only the game has a robot.
-    let game = std::env::current_exe().is_ok_and(|exe| exe.file_name().is_some_and(|name| ["vodka.exe", "vodka-continued.exe", "larp.exe", "victory-amd.exe", "tequila.exe", "clancy.exe"].iter().any(|game| name.eq_ignore_ascii_case(game))));
+    let game = std::env::current_exe().is_ok_and(|exe| exe.file_name().is_some_and(|name| ["vodka.exe", "vodka-continued.exe", "larp.exe", "victory-amd.exe", "tequila.exe", "clancy.exe", "darner.exe"].iter().any(|game| name.eq_ignore_ascii_case(game))));
     let folder = crate::folder::data();
     if !game || !folder.join("robot.on").is_file() {
         return;

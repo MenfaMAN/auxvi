@@ -282,6 +282,11 @@ fn stamp() -> String {
     format!("t={:.3}", plugin::micros() as f64 / 1e6)
 }
 
+/// Which of the tiles are on the phone: that of the service in use, and all while nothing is set up.
+fn tiles_kept(first: bool, tube: bool) -> [bool; 2] {
+    if first { [true; 2] } else { [!tube, tube] }
+}
+
 pub struct Phone {
     /// None when nothing can be painted (the PC has none of the fonts): no tile is asked for then.
     glass: Option<Glass>,
@@ -292,6 +297,8 @@ pub struct Phone {
     wanted: bool,
     /// Nothing was chosen yet: the app opens on the choice of the source.
     pub first: bool,
+    /// The source is YouTube Music.
+    pub tube: bool,
     asked_at: Option<Instant>,
     life: Life,
     /// Where the listener is in the app.
@@ -352,7 +359,7 @@ impl Phone {
         if glass.is_none() {
             vicehook::log("Spotify: phone: none of the fonts we draw with is on this PC: no app on the phone");
         }
-        Phone { glass, icons: [None; 2], tiles: [None; 2], which: 0, wanted: false, first: false, asked_at: None, life: Life::default(), app: App::default(), player: Arc::default(), armed: false, pictures: [None; 3], said: None, up: false, up_since: None, last: None, pressed_at: None, back_at: None, drawn_as: None, read: None, read_at: None, probed_at: None, facts: Facts::default(), before: None, trace: None, targets_at: None, walled_at: None, walls: 0, inside: None, unseen: false, way: 0, poked: None, prompts: Vec::new(), home_said: Vec::new(), home_looked_at: None, shows: 1.0, steady_since: None, turned_at: None }
+        Phone { glass, icons: [None; 2], tiles: [None; 2], which: 0, wanted: false, first: false, tube: false, asked_at: None, life: Life::default(), app: App::default(), player: Arc::default(), armed: false, pictures: [None; 3], said: None, up: false, up_since: None, last: None, pressed_at: None, back_at: None, drawn_as: None, read: None, read_at: None, probed_at: None, facts: Facts::default(), before: None, trace: None, targets_at: None, walled_at: None, walls: 0, inside: None, unseen: false, way: 0, poked: None, prompts: Vec::new(), home_said: Vec::new(), home_looked_at: None, shows: 1.0, steady_since: None, turned_at: None }
     }
 
     pub fn is_open(&self) -> bool {
@@ -390,14 +397,25 @@ impl Phone {
         }
     }
 
-    /// The tile is asked for until VISE has taken it; it lands on the grid when the phone next comes up.
+    /// The tile is asked for until VISE has taken it; it lands on the grid when the phone next comes up. Only the
+    /// service that is set up has one.
     fn ask_for_tile(&mut self) {
-        if self.tiles.iter().all(Option::is_some) || self.asked_at.is_some_and(|at| at.elapsed() < ASK_EVERY) {
+        let kept = tiles_kept(self.first, self.tube);
+        // Not under the listener's eyes, nor while the app is open from it.
+        if !self.up && !self.is_open() {
+            for which in (0..TILES.len()).filter(|which| !kept[*which]) {
+                if self.tiles[which].is_some_and(game::remove_tile) {
+                    self.tiles[which] = None;
+                    vicehook::log(&format!("Spotify: phone: the tile {} is taken off: the other service is set up", LABELS[which]));
+                }
+            }
+        }
+        if (0..TILES.len()).all(|which| !kept[which] || self.tiles[which].is_some()) || self.asked_at.is_some_and(|at| at.elapsed() < ASK_EVERY) {
             return;
         }
         let first = self.asked_at.replace(Instant::now()).is_none();
         for which in 0..TILES.len() {
-            if self.tiles[which].is_some() {
+            if !kept[which] || self.tiles[which].is_some() {
                 continue;
             }
             if self.icons[which].is_none() {
@@ -904,6 +922,11 @@ mod tests {
     use super::*;
 
     const UP: Seen = Seen { phone: true, call: false, launched: false, back_down: false };
+
+    #[test]
+    fn only_the_service_that_is_set_up_has_a_tile() {
+        assert_eq!([(true, false), (true, true), (false, false), (false, true)].map(|(first, tube)| tiles_kept(first, tube)), [[true; 2], [true; 2], [true, false], [false, true]]);
+    }
 
     #[test]
     fn the_app_opens_from_its_tile_and_is_shown_until_it_is_left() {

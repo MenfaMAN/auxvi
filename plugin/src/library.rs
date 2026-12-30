@@ -83,7 +83,7 @@ impl Library {
     pub fn new(file: &Path, log: fn(&str)) -> Library {
         let api = Api::open(file);
         log(&match &api {
-            Some(api) => format!("Spotify: the library of {} can be read{}", api.user(), if api.may_play() { "" } else { "; a song picked from a playlist plays alone until spauth login is run again" }),
+            Some(api) => format!("Spotify: the listener's library can be read{}", if api.may_play() { "" } else { "; a song picked from a playlist plays alone until spauth login is run again" }),
             None => format!("Spotify: no library login in {} (spauth login makes it): nothing to choose from", file.display()),
         });
         Library { api: Mutex::new(api.map(Arc::new)), lists: Mutex::default(), more: Mutex::default(), more_at: Mutex::default(), more_wanted: AtomicBool::new(false), jobs: Mutex::default(), pick: Mutex::default(), not_started: Mutex::default(), version: AtomicU32::new(0), none: false, tube: None, free: None, local: None, log }
@@ -108,7 +108,7 @@ impl Library {
         let Some(api) = Api::open(file) else {
             return false;
         };
-        (self.log)(&format!("Spotify: the library of {} can be read", api.user()));
+        (self.log)("Spotify: the listener's library can be read");
         *self.api.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(Arc::new(api));
         self.jobs().clear();
         self.lists().clear();

@@ -5,7 +5,7 @@
 //! SDL's `SDL_GetGamepadButton` and `SDL_GetGamepadAxis`, `XInputGetState`, and for a keyboard `GetAsyncKeyState`. Each is answered here
 //! by a function that asks the real one and then edits the answer. The right stick is kept from the game so, too. Nothing of the game's own code is touched,
 //! only a pointer each: SDL's exports jump through a table of their own, and the other two stand in the
-//! import table of the runner (its program, or the library it is in Tequila's native version and in Darner). They are put in when the panel is first shown and taken out with the plugin.
+//! import table of the runner (its program, or the library it is in the native versions of Clancy, Tequila and larp-more-better and in Darner). They are put in when the panel is first shown and taken out with the plugin.
 //!
 //! What is wanted has to be asked for in every frame (`ask`): a game that stands still, or a plugin that
 //! stopped, has its buttons back a moment later. The plugin itself reads the pad from Windows and the keys from
@@ -358,14 +358,14 @@ unsafe fn image_size(module: *const c_void) -> Option<usize> {
     }
 }
 
-/// Where the runner keeps the address of the function it imports by this name.
+/// Where the runner keeps the address of the function it imports by this name, at its start or at the first call.
 pub unsafe fn import(wanted: &CStr) -> Option<*mut usize> {
-    unsafe { import_of(runner(), wanted) }
+    unsafe { import_of(runner(), wanted).or_else(|| late_import_of(runner(), wanted)) }
 }
 
-/// Runners that are a library: the program is then the game's own, made into one for Windows (Tequila's native
-/// version, and Darner).
-const LIBRARIES: [&str; 2] = ["tequila_native.dll", "darner_native.dll"];
+/// Runners that are a library: the program is then the game's own, made into one for Windows (the native versions of Clancy,
+/// Tequila and larp-more-better, which has a second file for newer AMD processors, and Darner).
+const LIBRARIES: [&str; 5] = ["tequila_native.dll", "darner_native.dll", "larp_runtime.dll", "larp_runtime_znver5.dll", "clancy_native.dll"];
 
 /// The module that reads the buttons. As a rule it is the program itself.
 unsafe fn runner() -> *mut c_void {
@@ -413,9 +413,53 @@ unsafe fn import_of(module: *mut c_void, wanted: &CStr) -> Option<*mut usize> {
     }
 }
 
+/// The same for a function whose library is loaded at the first call only (larp-more-better has XInput so). Until
+/// then the place leads to the linker's helper, which would write over what is put there: the function's own address
+/// is written first, as the helper does. None while its library is not loaded.
+unsafe fn late_import_of(module: *mut c_void, wanted: &CStr) -> Option<*mut usize> {
+    unsafe {
+        let base = module.cast::<u8>();
+        let size = image_size(base.cast())?;
+        let inside = |rva: u32| rva != 0 && (rva as usize) < size;
+        let header = base.add(base.add(0x3C).cast::<u32>().read_unaligned() as usize);
+        let imports = header.add(24 + 112 + 8 * 13).cast::<u32>().read_unaligned();
+        if !inside(imports) {
+            return None;
+        }
+        let mut entry = base.add(imports as usize).cast::<[u32; 8]>();
+        loop {
+            let [kind, library, _, addresses, names, ..] = entry.read_unaligned();
+            if library == 0 {
+                return None;
+            }
+            // 1: its fields count from the module's start, as all of today's do.
+            if kind & 1 != 0 && inside(library) && inside(names) && inside(addresses) {
+                let (mut name, mut address) = (base.add(names as usize).cast::<u64>(), base.add(addresses as usize).cast::<usize>());
+                while name.read() != 0 {
+                    let at = name.read();
+                    if at >> 63 == 0 && inside(at as u32) && CStr::from_ptr(base.add(at as usize + 2).cast::<c_char>()) == wanted {
+                        let stands = (*address.cast::<AtomicUsize>()).load(Ordering::SeqCst);
+                        if (base as usize..base as usize + size).contains(&stands) {
+                            let library = GetModuleHandleA(base.add(library as usize).cast());
+                            let real = if library.is_null() { std::ptr::null_mut() } else { GetProcAddress(library, wanted.as_ptr()) };
+                            if real.is_null() || !write(address, real as usize) {
+                                return None;
+                            }
+                        }
+                        return Some(address);
+                    }
+                    (name, address) = (name.add(1), address.add(1));
+                }
+            }
+            entry = entry.add(1);
+        }
+    }
+}
+
 #[link(name = "kernel32")]
 unsafe extern "system" {
     fn GetTickCount64() -> u64;
+    fn GetModuleHandleA(name: *const c_char) -> *mut c_void;
     fn GetModuleHandleW(name: *const u16) -> *mut c_void;
     fn GetProcAddress(module: *mut c_void, name: *const c_char) -> *mut c_void;
     fn VirtualProtect(at: *mut c_void, size: usize, protect: u32, before: *mut u32) -> i32;
@@ -430,7 +474,7 @@ mod tests {
         let name: Vec<u16> = "kernelbase.dll\0".encode_utf16().collect();
         unsafe {
             let (program, library) = (GetModuleHandleW(std::ptr::null()), GetModuleHandleW(name.as_ptr()));
-            // Neither Tequila nor Darner here: the runner is the program.
+            // None of the libraries here: the runner is the program.
             assert_eq!(runner(), program);
             for (module, wanted) in [(program, c"GetTickCount64"), (library, c"NtClose")] {
                 let place = import_of(module, wanted).unwrap() as usize;
@@ -438,6 +482,32 @@ mod tests {
                 assert_ne!(*(place as *const usize), 0);
                 assert_eq!(import_of(module, c"NoSuchFunction"), None);
             }
+        }
+    }
+
+    /// The real files of a runner: `AUXVI_RUNNER=<larp_runtime.dll>`. It is mapped and never run.
+    #[test]
+    #[ignore]
+    fn a_runners_file_has_all_that_is_answered() {
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn LoadLibraryExW(name: *const u16, file: *const c_void, how: u32) -> *mut c_void;
+        }
+        let wide = |name: &str| name.encode_utf16().chain([0]).collect::<Vec<u16>>();
+        unsafe {
+            // 1: not resolved and not started. The ordinary table's places then hold no addresses; they only have to be there.
+            let module = LoadLibraryExW(wide(&std::env::var("AUXVI_RUNNER").unwrap()).as_ptr(), std::ptr::null(), 1);
+            assert!(!module.is_null());
+            assert_eq!(runner(), module, "it is taken for the runner");
+            for wanted in [c"ReadFile", c"GetOverlappedResultEx", c"GetAsyncKeyState"] {
+                assert!(import_of(module, wanted).is_some(), "{wanted:?}");
+            }
+            let xinput = LoadLibraryExW(wide("C:\\Windows\\System32\\xinput1_4.dll").as_ptr(), std::ptr::null(), 0);
+            if import_of(module, c"XInputGetState").is_none() {
+                let place = late_import_of(module, c"XInputGetState").expect("XInput, late");
+                assert_eq!(*place, GetProcAddress(xinput, c"XInputGetState".as_ptr()) as usize);
+            }
+            assert_eq!(late_import_of(module, c"NoSuchFunction"), None);
         }
     }
 

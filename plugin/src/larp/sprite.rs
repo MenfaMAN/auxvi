@@ -34,8 +34,8 @@ impl Picture {
     }
 }
 
-/// Darner knows a picture by where it lies in memory and how large it is, and forgets one only 600 frames after it
-/// was last shown. A new painting often comes to lie where an old one lay: with the same size the old one was
+/// Darner and Vodka Continued's Native renderer know a picture by where it lies in memory and how large it is; Darner
+/// forgets one only 600 frames after it was last shown. A new painting often comes to lie where an old one lay: with the same size the old one was
 /// shown again (the highlight moved over the panel and the page under it stayed). So there every painting is a
 /// few pixels wider and taller, by `OTHER_SIZES` numbers in turn: more than are painted in 600 frames.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -57,9 +57,9 @@ fn more(count: u32) -> [u32; 2] {
     [count % WIDER, count / WIDER % TALLER]
 }
 
-fn on_darner() -> bool {
+fn shows_old_ones() -> bool {
     static THERE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *THERE.get_or_init(|| crate::hold::is_loaded("darner_native.dll"))
+    *THERE.get_or_init(|| ["darner_native.dll", "hustler_game.dll"].into_iter().any(crate::hold::is_loaded))
 }
 
 impl Fit {
@@ -174,7 +174,7 @@ pub(super) fn give(name: &str, width: u32, height: u32, pixels: &[u8], fit: Fit)
     };
     held.waits = false;
     let under = under(name, turn);
-    let [right, below] = if on_darner() && width.max(height) >= LEAST { more(COUNT.fetch_add(1, Ordering::Relaxed)) } else { [0, 0] };
+    let [right, below] = if shows_old_ones() && width.max(height) >= LEAST { more(COUNT.fetch_add(1, Ordering::Relaxed)) } else { [0, 0] };
     let key = if right + below == 0 {
         vise::picture(&under, width, height, pixels)
     } else {

@@ -364,8 +364,8 @@ pub unsafe fn import(wanted: &CStr) -> Option<*mut usize> {
 }
 
 /// Runners that are a library: the program is then the game's own, made into one for Windows (the native versions of Clancy,
-/// Tequila and larp-more-better, which has a second file for newer AMD processors, and Darner).
-const LIBRARIES: [&str; 5] = ["tequila_native.dll", "darner_native.dll", "larp_runtime.dll", "larp_runtime_znver5.dll", "clancy_native.dll"];
+/// Tequila and larp-more-better, which has a second file for newer AMD processors, Darner, and Vodka Continued: hustler_game).
+const LIBRARIES: [&str; 6] = ["tequila_native.dll", "darner_native.dll", "larp_runtime.dll", "larp_runtime_znver5.dll", "clancy_native.dll", "hustler_game.dll"];
 
 /// The module that reads the buttons. As a rule it is the program itself.
 unsafe fn runner() -> *mut c_void {

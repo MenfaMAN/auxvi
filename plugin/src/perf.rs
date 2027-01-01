@@ -28,6 +28,17 @@ pub fn filled(nanos: u64) {
     FILLS.fetch_add(1, Ordering::Relaxed);
 }
 
+/// Each time the game asked for sound: when (microseconds), samples wanted, held before, held after, and how many of
+/// those given were silence at the start. `asks.tsv`.
+static ASKS: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+
+pub fn asked(held: usize, after: usize, out: &[i16]) {
+    if ON.load(Ordering::Relaxed) && let Ok(mut rows) = ASKS.lock() {
+        let silent = out.iter().take_while(|sample| **sample == 0).count();
+        let _ = writeln!(rows, "{}\t{}\t{held}\t{after}\t{silent}", micros(), out.len());
+    }
+}
+
 #[derive(Default)]
 pub struct Frames {
     before: u64,
@@ -48,10 +59,14 @@ impl Frames {
         if self.count >= 300 {
             self.count = 0;
             let rows = std::mem::take(&mut self.rows);
+            let asks = ASKS.lock().map(|mut asks| std::mem::take(&mut *asks)).unwrap_or_default();
             // Off this thread: writing must not be part of what is measured.
             std::thread::spawn(move || {
                 if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(crate::folder::data().join("perf.tsv")) {
                     let _ = file.write_all(rows.as_bytes());
+                }
+                if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(crate::folder::data().join("asks.tsv")) {
+                    let _ = file.write_all(asks.as_bytes());
                 }
             });
         }

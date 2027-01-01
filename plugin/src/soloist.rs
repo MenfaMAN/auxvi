@@ -483,6 +483,11 @@ impl Soloist {
         saved
     }
 
+    /// The child's process while it runs, else 0.
+    pub fn process(&self) -> u32 {
+        self.pid.load(Ordering::SeqCst)
+    }
+
     /// Takes what the child plays and queues it for the game, until `stop`. On a thread of its own.
     pub fn capture(&self, stop: &AtomicBool) {
         if wasapi::initialize_mta().ok().is_err() {

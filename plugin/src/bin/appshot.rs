@@ -87,7 +87,7 @@ impl Shots<'_> {
         for (number, (name, page)) in self.kept.iter().enumerate() {
             let (x, y) = (pad + number as u32 % SHEET_COLUMNS * (cell_w + pad), pad + number as u32 / SHEET_COLUMNS * (cell_h + 34 + pad));
             let half = image::imageops::resize(page, cell_w, cell_h, image::imageops::FilterType::Lanczos3);
-            sheet.image(&half, x as i32, y as i32, 0.0);
+            sheet.image(&std::sync::Arc::new(half), x as i32, y as i32, 0.0);
             sheet.text_in(fonts, Face::Regular, 17.0, x as f32, (y + cell_h + 24) as f32, cell_w as f32, WHITE, name);
         }
         image::RgbaImage::from_raw(sheet.width, sheet.height, sheet.pixels).expect("a sheet").save(self.out.join("00-contact-sheet.png")).expect("saving");

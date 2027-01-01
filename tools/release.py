@@ -26,7 +26,8 @@ WHAT YOU NEED
   - The VISE loader already in the folder of the runner's engine program: runner bundle 1.1.0
     (https://github.com/letilav0/VISE/releases), unpacked as its own README says.
   - For your whole Spotify library: Spotify Premium. Without it: a free Spotify account, or YouTube with no
-    account. Those two use Microsoft Edge (part of Windows) or Google Chrome.
+    account. Those two use Microsoft Edge (part of Windows) or Google Chrome. For SoundCloud and Apple Music:
+    their Windows apps.
 
 INSTALL
   1. Close the game.

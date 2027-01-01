@@ -135,7 +135,7 @@ pub(super) fn page(glass: &mut Glass, app: &App, library: &Library, player: &Vie
     let fresh = glass.covers_due();
     // Asked every frame while Search is in view: this is what sends the words off once the typing rests.
     let found = (app.section == SEARCH && app.player.is_none()).then(|| app.search.found(library));
-    let stamp = format!("app {} {} {focus:?} {} {} {} {} {:?} {} {} {} {:?} {tuned} {said} {:?} {} {:?} {}", crate::larp::on_headphones(), app.stamp(), library.version(), library.connected(), player.version, now.uri, (&now.title, &now.by), now.paused, now.shuffle, now.cover, now.app, look.accent, app.search.version(), found.as_ref().map(|(_, state)| state), around.playing);
+    let stamp = format!("app {:?} {} {} {focus:?} {} {} {} {} {:?} {} {} {} {:?} {tuned} {said} {:?} {} {:?} {}", crate::service::index(), crate::larp::on_headphones(), app.stamp(), library.version(), library.connected(), player.version, now.uri, (&now.title, &now.by), now.paused, now.shuffle, now.cover, now.app, look.accent, app.search.version(), found.as_ref().map(|(_, state)| state), around.playing);
     if stamp != glass.painted_for || fresh {
         glass.painted_for = stamp;
         let Glass { fonts, covers, layers, .. } = glass;
@@ -146,7 +146,7 @@ pub(super) fn page(glass: &mut Glass, app: &App, library: &Library, player: &Vie
     }
 
     let mut sprites = vec![whole(PAGE_LAYER)];
-    if around.playing && app.keyboard.is_none() && app.choosing.is_none() {
+    if around.playing && app.keyboard.is_none() && app.choosing.is_none() && (now.length > 0.0 || crate::service::chosen().is_none()) {
         let done = if now.length > 0.0 { (now.seconds / now.length).clamp(0.0, 1.0) as f32 } else { 0.0 };
         if app.player.is_none() {
             // A thin line along the foot of the small bar.
@@ -450,14 +450,14 @@ fn paint(ink: &mut Ink, app: &App, around: &Around, now: &Now, focus: &Focus, tu
         ink.text(Face::Bold, HEAD, SIDE, HEAD_BASE + 20, WHITE, "Your music");
         ink.text(Face::Regular, 21.0, SIDE, HEAD_BASE + 52, GREY, "You can change it in the radio menu's Settings.");
         for (card, name) in crate::prefs::SOURCES.iter().enumerate() {
-            let [x, y, w, h] = [SIDE, 140 + card as i32 * 186, W - 2 * SIDE, 172];
+            let [x, y, w, h] = [SIDE, 134 + card as i32 * 128, W - 2 * SIDE, 118];
             if card == at { ink.lifted([x, y, w, h], 14.0) } else { ink.canvas.round([x, y, w, h], 14.0, RAISED) }
-            let (sx, sy) = ((x + 20) as f32, (y + 24) as f32);
-            if card >= 2 { crate::ytmusic::draw_sign(ink.canvas, sx, sy, 60.0) } else { screen::logo(ink.canvas, sx, sy, 60.0) }
-            ink.text(Face::Bold, 27.0, x + 98, y + 50, WHITE, name);
-            ink.text(Face::Bold, 20.0, x + 98, y + 78, GREY, screen::choose_view::DOES[card]);
-            for (line, words) in screen::choose_view::ABOUT[card].iter().enumerate() {
-                ink.text_in(Face::Regular, 20.0, x + 20, y + 118 + line as i32 * 28, w - 40, GREY, words);
+            let (sx, sy) = ((x + 20) as f32, (y + 16) as f32);
+            crate::service::sign_of(card, ink.canvas, sx, sy, 60.0);
+            ink.text(Face::Bold, 27.0, x + 98, y + 42, WHITE, name);
+            ink.text(Face::Bold, 20.0, x + 98, y + 70, GREY, screen::choose_view::DOES[card]);
+            for (line, words) in screen::choose_view::ABOUT[card].iter().take(1).enumerate() {
+                ink.text_in(Face::Regular, 19.0, x + 20, y + 101 + line as i32 * 28, w - 40, GREY, words);
             }
         }
         return;
@@ -502,8 +502,8 @@ fn paint(ink: &mut Ink, app: &App, around: &Around, now: &Now, focus: &Focus, tu
 /// listener, who has no name: D).
 fn badge(ink: &mut Ink, y: i32) {
     // The other service's app has its own sign there.
-    if crate::ytmusic::chosen() {
-        return crate::ytmusic::draw_sign(ink.canvas, SIDE as f32, y as f32, 44.0);
+    if crate::ytmusic::chosen() || crate::service::chosen().is_some() {
+        return screen::sign(ink.canvas, soloist::App::NotUsed, SIDE as f32, y as f32, 44.0);
     }
     let letter = ink.me.chars().next().map_or("D".to_string(), |letter| letter.to_uppercase().to_string());
     ink.canvas.circle((SIDE + 22) as f32, (y + 22) as f32, 22.0, BADGE);
@@ -974,7 +974,7 @@ fn playing_on(around: &Around, now: &Now, tuned: bool) -> String {
         return format!("Playing on {}", device.name);
     }
     match now.app {
-        soloist::App::Open | soloist::App::Closed => "From the Spotify app on this PC".to_string(),
+        soloist::App::Open | soloist::App::Closed => crate::service::named("From the Spotify app on this PC"),
         soloist::App::WindowOpen | soloist::App::WindowClosed => "From the YouTube Music window".to_string(),
         soloist::App::NotUsed if tuned => "Playing on the car radio".to_string(),
         soloist::App::NotUsed => "Press play to hear it".to_string(),
@@ -1014,8 +1014,8 @@ fn paint_player(ink: &mut Ink, app: &App, around: &Around, now: &Now, focus: &Fo
             soloist::App::WindowOpen => ("Nothing is playing", "Play something in its window"),
             soloist::App::WindowClosed => ("YouTube Music is not open", "Open it in the radio menu"),
         };
-        ink.text(Face::Bold, 30.0, left, 532, WHITE, what);
-        ink.text(Face::Regular, UNDER, left, 562, GREY, how);
+        ink.text(Face::Bold, 30.0, left, 532, WHITE, &crate::service::named(what));
+        ink.text(Face::Regular, UNDER, left, 562, GREY, &crate::service::named(how));
     }
     chevron(ink.canvas, 42.0, 42.0, 22.0, true, WHITE);
 

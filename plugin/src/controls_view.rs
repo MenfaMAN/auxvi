@@ -201,7 +201,7 @@ impl Screen {
             let (room, off) = (BAR_ROOM as f32, slide(self.bar_title - BAR_ROOM as f32, self.bar_since.elapsed()));
             sprites.push(Sprite { layer: BAR, area: [area[0] + BAR_TEXT as f32, area[1] + 24.0, room, 34.0], color: WHITE, part: part(sheet, [2.0 + off, BAR_STRIP as f32 + 2.0, room, 34.0]) });
         }
-        if playing {
+        if playing && crate::service::has_times(now.length) {
             let done = if now.length > 0.0 { (now.seconds / now.length).clamp(0.0, 1.0) as f32 } else { 0.0 };
             let line = [area[0] + BAR_TEXT as f32, area[1] + BAR_LINE as f32, BAR_ROOM as f32, 4.0];
             sprites.extend([block(line, TRACK), block([line[0], line[1], line[2] * done, line[3]], look.accent)]);

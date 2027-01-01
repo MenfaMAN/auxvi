@@ -23,6 +23,12 @@ pub struct Config {
     pub tune_in: u32,
     /// Saves the song a station of the game's plays to the Liked Songs; 0: no key does.
     pub save_song: u32,
+    /// Makes the car dance to the music, and stops it again; 0: no key does.
+    pub dance: u32,
+    /// How hard it is pushed on a strong beat, in metres a second.
+    pub dance_push: f32,
+    /// The car goes on playing the station when the player gets out.
+    pub car_plays_on: bool,
     /// Milliseconds after the last letter of a search until Spotify is asked.
     pub search_pause: u64,
     pub seek_seconds: f64,
@@ -151,6 +157,9 @@ impl Default for Config {
             panel: keys::HOME,
             tune_in: 0x23,
             save_song: 0xBF,
+            dance: 0xDC,
+            dance_push: 1.5,
+            car_plays_on: true,
             search_pause: 600,
             seek_seconds: 10.0,
             volume: 0.0,
@@ -240,6 +249,10 @@ impl Config {
             "# Saves the song one of the game's own stations is playing to your Liked Songs on Spotify. On a pad it is X".to_string(),
             "# with the radio menu held open. Empty: no key.".to_string(),
             format!("save_song = {}", if self.save_song == 0 { String::new() } else { key(self.save_song) }),
+            "# An early try: this key makes the car you sit in dance to the station's music, and stops it again. It starts off.".to_string(),
+            "# Empty: no key. dance_push: how hard it hops, 0.2 to 2.".to_string(),
+            format!("dance = {}", if self.dance == 0 { String::new() } else { key(self.dance) }),
+            format!("dance_push = {}", self.dance_push),
             "# Search: milliseconds after the last letter until Spotify is asked, 100 to 5000.".to_string(),
             format!("search_pause = {}", self.search_pause),
             String::new(),
@@ -290,6 +303,8 @@ impl Config {
             "# Whether other radios near you play the station too (your car when you step out of it, a car".to_string(),
             "# going by), as they do the game's own stations: yes or no.".to_string(),
             format!("other_radios = {}", yes(self.other_radios)),
+            "# Your car keeps the station when you get out, and plays on while its engine runs, as with the game's own.".to_string(),
+            format!("car_plays_on = {}", yes(self.car_plays_on)),
             "# Your own picture for the tile on the radio menu (a square PNG or JPEG). Empty: the plugin's.".to_string(),
             format!("spotify_logo = {}", self.spotify_logo.display()),
             String::new(),
@@ -360,6 +375,12 @@ fn parse(text: &str) -> (Config, Vec<String>) {
             "tune_in" => key(&mut config.tune_in, &mut unknown),
             "save_song" if matches!(lower.as_str(), "" | "none" | "no" | "off") => config.save_song = 0,
             "save_song" => key(&mut config.save_song, &mut unknown),
+            "dance" if matches!(lower.as_str(), "" | "none" | "no" | "off") => config.dance = 0,
+            "dance" => key(&mut config.dance, &mut unknown),
+            "dance_push" => match lower.parse::<f32>() {
+                Ok(push) if (0.2..=2.0).contains(&push) => config.dance_push = push,
+                _ => unknown.push(line.to_string()),
+            },
             // A key of 0.4.0 that is no more: not worth a word in the log.
             "keep" => {}
             "search_pause" => config.search_pause = value.parse().ok().map_or(config.search_pause, |pause: u64| pause.clamp(100, 5000)),
@@ -439,6 +460,7 @@ fn parse(text: &str) -> (Config, Vec<String>) {
                 None => unknown.push(format!("{name} = {value}")),
             },
             "other_radios" => config.other_radios = only_yes,
+            "car_plays_on" => config.car_plays_on = only_yes,
             "demo" => config.demo = only_yes,
             "demo_sound" => config.demo_sound = only_yes,
             "debug" => config.debug = only_yes,
@@ -454,7 +476,7 @@ mod tests {
 
     #[test]
     fn the_file_written_reads_back_as_itself() {
-        let config = Config { play_pause: keys::SPACE, volume: -3.5, subtitles: false, subtitles_folder: "D:\\Subtitles".into(), debug: true, speaker: "Host".into(), speaker_always: false, speaker_color: "TEAL".into(), spotify: false, my_music: false, my_music_folder: "D:\\Songs".into(), spotify_folder: "F:\\Soloist".into(), spotify_volume: 60, spotify_gain: -2.5, other_radios: false, spotify_logo: "D:\\Art\\mine.png".into(), demo: true, demo_sound: true, spotify_app: false, source: 1, updates: false, phone: false, phone_car: Place { x: 0.7, y: 0.5, w: 0.2, h: 0.6, turn: -2.5 }, phone_foot: Place { turn: 12.0, ..Place::FOOT }, phone_card: true, phone_track: false, phone_pane: Pane { middle: [0.0, 0.004, 0.01], right: [0.035, 0.0, 0.0], up: [0.0, 0.0, 0.07] }, ..Config::default() };
+        let config = Config { play_pause: keys::SPACE, volume: -3.5, subtitles: false, subtitles_folder: "D:\\Subtitles".into(), debug: true, speaker: "Host".into(), speaker_always: false, speaker_color: "TEAL".into(), spotify: false, my_music: false, my_music_folder: "D:\\Songs".into(), spotify_folder: "F:\\Soloist".into(), spotify_volume: 60, spotify_gain: -2.5, other_radios: false, car_plays_on: false, spotify_logo: "D:\\Art\\mine.png".into(), demo: true, demo_sound: true, spotify_app: false, source: 1, updates: false, phone: false, phone_car: Place { x: 0.7, y: 0.5, w: 0.2, h: 0.6, turn: -2.5 }, phone_foot: Place { turn: 12.0, ..Place::FOOT }, phone_card: true, phone_track: false, phone_pane: Pane { middle: [0.0, 0.004, 0.01], right: [0.035, 0.0, 0.0], up: [0.0, 0.0, 0.07] }, ..Config::default() };
         assert_eq!(parse(&config.write()), (config, Vec::new()));
         assert_eq!(parse(&Config::default().write()), (Config::default(), Vec::new()));
         let gain = |text: &str| parse(text).0.spotify_gain;
@@ -477,6 +499,10 @@ mod tests {
         for (text, key) in [("save_song =", 0), ("save_song = none", 0), ("save_song = F7", 0x76), ("", 0xBF)] {
             let (config, unknown) = parse(text);
             assert_eq!((config.save_song, unknown.len(), parse(&config.write()).0.save_song), (key, 0, key));
+        }
+        for (text, dance, push, wrong) in [("", 0xDC, 1.5, 0), ("dance =\ndance_push = 1.6", 0, 1.6, 0), ("dance = F7\ndance_push = 9", 0x76, 1.5, 1)] {
+            let (config, unknown) = parse(text);
+            assert_eq!((config.dance, config.dance_push, unknown.len()), (dance, push, wrong), "{text}");
         }
     }
 }

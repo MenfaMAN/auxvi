@@ -3,8 +3,10 @@
 use super::*;
 use crate::check::{self, State};
 
+const DIM: Color = [255, 255, 255, 90];
 const RED: Color = [255, 107, 84, 255];
 const CHIP_WORDS: &str = "Is it working?";
+const USES_WORDS: &str = "What it uses";
 const CHIP_SIZE: f32 = 17.0;
 /// The room at the chip's left end for its dot.
 const DOT: f32 = 20.0;
@@ -44,11 +46,29 @@ fn line_rect(slot: usize) -> [i32; 4] {
     [LEFT, TOP + slot as i32 * STEP, RIGHT - LEFT, TALL]
 }
 
-pub(super) fn paint_page(canvas: &mut Canvas, fonts: &Fonts, lines: &[check::Line]) {
+/// The names of the two pages side by side, the one in view in white, and a line under them.
+fn paint_heads(canvas: &mut Canvas, fonts: &Fonts, second: bool, under: &str) {
     let left = LEFT as f32;
     canvas.text(fonts, Face::Bold, 14.0, left, 46.0, GREY, "SETTINGS");
-    canvas.text(fonts, Face::Bold, 38.0, left, 90.0, WHITE, CHIP_WORDS);
-    canvas.text(fonts, Face::Regular, 18.0, left, 122.0, GREY, &check::summary(lines));
+    canvas.text(fonts, Face::Bold, 38.0, left, 90.0, if second { DIM } else { WHITE }, CHIP_WORDS);
+    canvas.text(fonts, Face::Bold, 38.0, left + fonts.width(Face::Bold, 38.0, CHIP_WORDS) + 40.0, 90.0, if second { WHITE } else { DIM }, USES_WORDS);
+    canvas.text(fonts, Face::Regular, 18.0, left, 122.0, GREY, under);
+}
+
+pub(super) fn paint_uses(canvas: &mut Canvas, fonts: &Fonts, lines: &[crate::usage::Line]) {
+    paint_heads(canvas, fonts, true, "Measured only while you look at this page.");
+    for (slot, line) in lines.iter().enumerate() {
+        let [x, y, w, h] = line_rect(slot);
+        canvas.round([x, y, w, h], 10.0, GROUND);
+        let (words, right) = ((x + EDGE_ROOM) as f32, (x + w - EDGE_ROOM) as f32);
+        canvas.text(fonts, Face::Bold, 20.0, words, (y + 33) as f32, WHITE, line.title);
+        canvas.text(fonts, Face::Bold, 20.0, right - fonts.width(Face::Bold, 20.0, &line.value), (y + 33) as f32, WHITE, &line.value);
+        canvas.text_in(fonts, Face::Regular, 17.0, words, (y + 60) as f32, right - words, GREY, &line.about);
+    }
+}
+
+pub(super) fn paint_page(canvas: &mut Canvas, fonts: &Fonts, lines: &[check::Line]) {
+    paint_heads(canvas, fonts, false, &check::summary(lines));
     for (slot, line) in lines.iter().enumerate() {
         let [x, y, w, h] = line_rect(slot);
         let tint = colour(line.state);
@@ -101,6 +121,21 @@ mod tests {
     }
 
     #[test]
+    fn what_it_uses_fits_its_lines() {
+        use crate::usage::{self, Figures, Player};
+        let fonts = Fonts::load().expect("a font");
+        let room = (RIGHT - LEFT - 2 * EDGE_ROOM) as f32;
+        let heavy = Figures { memory: 999 << 20, core: Some(0.999), player_memory: 999 << 20, player_core: Some(0.999), ..usage::example() };
+        let every = [Player::Nothing, Player::Inside, Player::Own(1), Player::Browser, Player::App].map(|player| Some(Figures { player, ..heavy }));
+        for line in every.iter().chain([&None]).flat_map(|figures| usage::lines(figures.as_ref(), 128)) {
+            assert!(fonts.width(Face::Regular, 17.0, &line.about) <= room, "{}", line.about);
+            assert!(fonts.width(Face::Bold, 20.0, line.title) + fonts.width(Face::Bold, 20.0, &line.value) + 40.0 <= room, "{}", line.value);
+        }
+        let heads = fonts.width(Face::Bold, 38.0, CHIP_WORDS) + 40.0 + fonts.width(Face::Bold, 38.0, USES_WORDS);
+        assert!(heads <= (RIGHT - LEFT) as f32 && usage::LINES <= LINES);
+    }
+
+    #[test]
     fn every_line_is_said_whole_with_a_pads_names_and_with_a_keyboards() {
         let fonts = Fonts::load().expect("a font");
         let room = (RIGHT - LEFT - EDGE_ROOM - WORDS) as f32;
@@ -110,6 +145,7 @@ mod tests {
         every.extend([None, Some(false)].map(|answered| Facts { answered, ..all_well() }));
         every.extend([Some(check::Version::Other { whole: true }), Some(check::Version::Other { whole: false }), None].map(|version| Facts { version, vise: Some(false), headphones: None, ..all_well() }));
         every.extend([Sounds::Elsewhere("Living room television".into()), Sounds::Silent, Sounds::NotAsked, Sounds::Waiting, Sounds::Paused].map(|sounds| Facts { sounds, ..all_well() }));
+        every.extend([check::Music::Free, check::Music::Tube, check::Music::Files].map(|music| Facts { music, ..all_well() }));
         for (facts, take) in every.iter().flat_map(|facts| [(facts, "A"), (facts, "Enter")]) {
             for line in check::lines(facts, take, "GTA VI car radio") {
                 assert!(fonts.width(Face::Regular, 17.0, &line.about) <= room, "{}", line.about);

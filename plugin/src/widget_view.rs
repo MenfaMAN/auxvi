@@ -102,6 +102,9 @@ impl Screen {
             Sprite { layer: WIDGET, area: line, color: faint([255, 255, 255, 60]), part: piece },
             Sprite { layer: WIDGET, area: [line[0], line[1], line[2] * done, line[3]], color: faint(colour), part: piece },
         ];
+        if !crate::service::has_times(now.length) {
+            sprites.truncate(1);
+        }
         if let Some([whole, x, y, room]) = self.widget.title {
             let off = slide(whole - room, if card { shown_for } else { shown_for.saturating_sub(CARD_FOR) });
             let small = |value: f32| value / SCALE as f32;

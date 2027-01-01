@@ -109,7 +109,7 @@ pub(super) fn panel(screen: &mut Screen, browser: &Browser, library: &Library, n
     let pad = screen.stay.pad();
     let settings = browser.tab == SETTINGS && browser.detail.is_none();
     let at_home = browser.tab == HOME && browser.detail.is_none();
-    let checks = browser.check == At::Page;
+    let checks = browser.check.is_open();
     let peeks = matches!(screen.stay, crate::stay::Foot::Peek { .. });
     // On the bar of what plays the page shows that, large.
     let on_bar = !peeks && (browser.on_now || browser.chip.is_some()) && !now.uri.is_empty();
@@ -123,7 +123,7 @@ pub(super) fn panel(screen: &mut Screen, browser: &Browser, library: &Library, n
     let view = match (&browser.detail, &listing) {
         _ if on_bar => "bar".to_string(),
         (Some(detail), Some(listing)) => format!("{:?} {} {} {} {:?}", detail.source, detail.first, listing.rows.len(), listing.done, detail.button),
-        _ if settings => format!("{lines:?} {:?} {:?}", screen.checks, browser.check),
+        _ if settings => format!("{lines:?} {:?} {:?} {:?}", screen.checks, screen.uses, browser.check),
         _ if sought.is_some() => sought.as_ref().map(|(found, state)| search_view::painted_for(browser, found, state)).unwrap_or_default(),
         _ if at_home => format!("home {scroll}"),
         _ => format!("{} {}", browser.first_row(), cards.len()),
@@ -143,7 +143,9 @@ pub(super) fn panel(screen: &mut Screen, browser: &Browser, library: &Library, n
             canvas.wash([SIDE + 1, 2, PANEL[0] as i32 - SIDE - 3, 300], 12.0, tone(&image), 120);
         }
         paint_side(canvas, fonts, browser, pad);
-        if checks {
+        if browser.check == At::Uses {
+            check_view::paint_uses(canvas, fonts, &screen.uses);
+        } else if checks {
             check_view::paint_page(canvas, fonts, &screen.checks);
         } else {
             paint_field(canvas, fonts, browser, sought.as_ref());
@@ -164,7 +166,7 @@ pub(super) fn panel(screen: &mut Screen, browser: &Browser, library: &Library, n
         }
         let take = match browser.check {
             At::Chip => "Open",
-            At::Page => "Done",
+            At::Page | At::Uses => "Done",
             At::Elsewhere if browser.on_now => "Pause / play",
             At::Elsewhere => if settings { "Change" } else { "Select" },
         };
@@ -258,7 +260,7 @@ fn paint_side(canvas: &mut Canvas, fonts: &Fonts, browser: &Browser, pad: bool) 
 }
 
 /// The sign of a kind, in thin lines, or filled for the one in view.
-fn kind_sign(canvas: &mut Canvas, kind: usize, cx: f32, cy: f32, chosen: bool) {
+pub(super) fn kind_sign(canvas: &mut Canvas, kind: usize, cx: f32, cy: f32, chosen: bool) {
     let around = |half: f32| [(cx - half) as i32, (cy - half) as i32, (half * 2.0) as i32, (half * 2.0) as i32];
     match kind {
         HOME => section_sign(canvas, 0, cx, cy, 23.0, WHITE, CHOSEN, chosen),

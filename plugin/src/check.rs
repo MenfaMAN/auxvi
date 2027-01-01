@@ -19,6 +19,15 @@ pub enum At {
     Chip,
     /// The page is open. There is nothing to walk on it.
     Page,
+    /// The page beside it, "What it uses" (`usage`).
+    Uses,
+}
+
+impl At {
+    /// One of the two pages is open.
+    pub fn is_open(self) -> bool {
+        matches!(self, At::Page | At::Uses)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -76,11 +85,27 @@ pub enum Sounds {
     Silent,
 }
 
+/// Where the station's music comes from, for what the page may ask for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Music {
+    /// The own player with the listener's account, or the Spotify app.
+    #[default]
+    Spotify,
+    /// Spotify without Premium, and YouTube: an unseen browser plays, and no account is needed.
+    Free,
+    Tube,
+    /// SoundCloud's or Apple Music's own app.
+    Service,
+    /// The listener's own files.
+    Files,
+}
+
 /// What is known. None: not known yet.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Facts {
     pub version: Option<Version>,
     pub vise: Option<bool>,
+    pub music: Music,
     pub app: App,
     pub player: Player,
     pub login: Login,
@@ -125,6 +150,8 @@ fn vise(facts: &Facts) -> Line {
 fn player(facts: &Facts, take: &str, device: &str) -> Line {
     let (state, value, about) = match (facts.app, &facts.player) {
         _ if facts.demo => (State::NotKnown, "Not used in the demo", "The demo does not start Spotify.".to_string()),
+        _ if facts.music == Music::Files => (State::Good, "Not needed", "AuxVI plays your files itself.".to_string()),
+        _ if !matches!(facts.music, Music::Spotify | Music::Service) => (State::Good, "Ready", "It runs unseen while a song plays, and is closed when you stop listening.".to_string()),
         (App::Open, _) => (State::Good, "The Spotify app is open", "The station plays what the Spotify app on this PC plays.".to_string()),
         (App::Closed, _) => (State::ToDo, "The Spotify app is closed", "Open the Spotify app on this PC.".to_string()),
         (App::WindowOpen, _) => (State::Good, "Ready", "It runs unseen while a song plays, and is closed when you stop listening.".to_string()),
@@ -135,14 +162,23 @@ fn player(facts: &Facts, take: &str, device: &str) -> Line {
         (App::NotUsed, Player::Missing | Player::NeedsKey) => (State::ToDo, "Not set up", format!("Go back and press {take} on Spotify Premium, the first row of Settings: it takes you through it.")),
         (App::NotUsed, Player::Down) => (State::ToDo, "Not answering", "It is started again every few seconds. If this stays red, restart the game.".to_string()),
     };
-    line(if facts.app.is_window() { "YouTube Music" } else { "Spotify player" }, state, value, about)
+    let title = match facts.music {
+        Music::Files | Music::Service => "Player",
+        Music::Tube => "YouTube Music",
+        _ if facts.app.is_window() => "YouTube Music",
+        _ => "Spotify player",
+    };
+    line(title, state, crate::service::named(value), crate::service::named(&about))
 }
 
 fn library(facts: &Facts, take: &str) -> Line {
     let row = "Spotify Premium, the first row of Settings";
     let (state, value, about) = match (&facts.login, facts.answered) {
         _ if facts.demo => (State::NotKnown, "Not used in the demo".to_string(), "The demo shows a library of its own.".to_string()),
-        _ if facts.app.is_window() => (State::Good, "Not needed".to_string(), "YouTube Music is browsed without an account. Sign in on the first row of Settings for your own playlists.".to_string()),
+        _ if facts.music == Music::Files => (State::Good, "Not needed".to_string(), "Your files need no account.".to_string()),
+        _ if facts.music == Music::Service => (State::Good, "Not needed".to_string(), "Songs and playlists are picked in the app itself.".to_string()),
+        _ if facts.music == Music::Free => (State::Good, "Not needed".to_string(), "Add a playlist by its link, on Home. That needs no login.".to_string()),
+        _ if facts.music == Music::Tube || facts.app.is_window() => (State::Good, "Not needed".to_string(), "YouTube Music is browsed without an account. Sign in on the first row of Settings for your own playlists.".to_string()),
         (Login::NoClient | Login::HasClient, _) => (State::ToDo, "Not connected".to_string(), format!("Go back and press {take} on {row}: it takes you through it.")),
         (Login::Failed(_), _) => (State::ToDo, "The login did not work".to_string(), format!("Go back and press {take} on {row}, to try again.")),
         (Login::Waiting, _) => (State::NotKnown, "Waiting for you in the browser".to_string(), "Press Continue to Spotify there, then Agree.".to_string()),
@@ -174,7 +210,7 @@ fn sounds(facts: &Facts, device: &str) -> Line {
         Sounds::NotAsked => (State::ToDo, "Not heard in the game", "Switch the radio on, or press play with your headphones, on this station.".to_string()),
         Sounds::Silent => (State::ToDo, "Only silence", "No sound comes from the player. If the Spotify app's own volume is at 0, turn it up. Else try the next song, then restart the game.".to_string()),
     };
-    line("Sound", state, value, about)
+    line("Sound", state, value, crate::service::named(&about))
 }
 
 /// All of it in one: something to do before something not known before all well. Nothing looked at is not known.
@@ -221,7 +257,9 @@ pub fn press(browser: &mut Browser, key: Key) -> Option<Asked> {
         (At::Elsewhere, _) => return None,
         (At::Chip, Key::Take) => At::Page,
         // Read: the button that takes puts it away as the one that goes back does.
-        (At::Page, Key::Take | Key::Back) => At::Chip,
+        (At::Page | At::Uses, Key::Take | Key::Back) => At::Chip,
+        (At::Page, Key::Next) => At::Uses,
+        (At::Uses, Key::Previous) => At::Page,
         (at, _) => at,
     };
     Some(Asked::Nothing)
@@ -229,7 +267,7 @@ pub fn press(browser: &mut Browser, key: Key) -> Option<Asked> {
 
 /// The button that goes back, on the page: to the chip. False when the page is not open.
 pub fn back(browser: &mut Browser) -> bool {
-    let open = browser.check == At::Page;
+    let open = browser.check.is_open();
     if open {
         browser.check = At::Chip;
     }
@@ -238,7 +276,7 @@ pub fn back(browser: &mut Browser) -> bool {
 
 /// The lines of someone for whom all is well, and of someone's first evening: for the previews and the tests.
 pub fn all_well() -> Facts {
-    Facts { version: Some(Version::Ours), vise: Some(true), app: App::NotUsed, player: Player::Ready, login: Login::Connected("ada".into()), answered: Some(true), headphones: Some(Headphones::On), sounds: Sounds::Flows, demo: false }
+    Facts { version: Some(Version::Ours), vise: Some(true), music: Music::Spotify, app: App::NotUsed, player: Player::Ready, login: Login::Connected("ada".into()), answered: Some(true), headphones: Some(Headphones::On), sounds: Sounds::Flows, demo: false }
 }
 
 pub fn first_evening() -> Facts {
@@ -271,7 +309,7 @@ mod tests {
     fn a_line_is_green_only_when_it_is_known_to_be_right() {
         assert_eq!(states(&all_well()), [State::Good; LINES]);
         // Nothing known: nothing green, and nothing red either.
-        let nothing = Facts { version: None, vise: None, app: App::NotUsed, player: Player::Starting, login: Login::Connected("ada".into()), answered: None, headphones: None, sounds: Sounds::Waiting, demo: false };
+        let nothing = Facts { version: None, vise: None, music: Music::Spotify, app: App::NotUsed, player: Player::Starting, login: Login::Connected("ada".into()), answered: None, headphones: None, sounds: Sounds::Waiting, demo: false };
         assert_eq!(states(&nothing), [State::NotKnown; LINES]);
         // A login that is only in its file is not one that works.
         let line = &lines(&Facts { answered: None, ..all_well() }, "A", "the car")[3];
@@ -281,6 +319,16 @@ mod tests {
         // The Spotify app stands in for the own player.
         assert_eq!(states(&Facts { app: App::Open, player: Player::Missing, ..all_well() })[2], State::Good);
         assert_eq!(states(&Facts { headphones: Some(Headphones::Off), ..all_well() })[4], State::Good);
+    }
+
+    #[test]
+    fn a_source_without_an_account_is_not_told_to_set_spotify_up() {
+        for music in [Music::Free, Music::Tube, Music::Files] {
+            let facts = Facts { music, player: Player::Missing, login: Login::NoClient, answered: None, ..all_well() };
+            assert_eq!(states(&facts), [State::Good; LINES], "{music:?}");
+            let lines = lines(&facts, "A", "the car");
+            assert!(lines.iter().all(|line| line.about.ends_with('.')));
+        }
     }
 
     #[test]
@@ -324,6 +372,14 @@ mod tests {
         assert!(back(&mut browser) && browser.check == At::Chip);
         press(&mut browser, Key::Take);
         assert_eq!((press(&mut browser, Key::Take), browser.check), (Some(Asked::Nothing), At::Chip));
+        // The page beside it, and out of that one too.
+        press(&mut browser, Key::Take);
+        press(&mut browser, Key::Next);
+        assert_eq!(browser.check, At::Uses);
+        press(&mut browser, Key::Previous);
+        assert_eq!(browser.check, At::Page);
+        press(&mut browser, Key::Next);
+        assert!(back(&mut browser) && browser.check == At::Chip);
         // The menu opened anew: the page is put away.
         press(&mut browser, Key::Take);
         browser.look();

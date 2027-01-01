@@ -5,7 +5,7 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use crate::desktop::Desktop;
 use crate::local::Local;
@@ -36,6 +36,9 @@ pub struct Sound {
     from_window: AtomicBool,
     /// Spotify without Premium: its web player plays, in the browser YouTube Music has.
     free: AtomicBool,
+    /// SoundCloud's and Apple Music's apps, as `service` numbers them; and which is the source, from 1 on (0: none).
+    services: Vec<Arc<Desktop>>,
+    service: AtomicUsize,
     /// What plays there, and the browser it plays in.
     tube: Option<Arc<Tube>>,
     /// The listener's own files; and whether their station is the one that is listened to and looked at. The other
@@ -46,7 +49,7 @@ pub struct Sound {
 
 impl Sound {
     pub fn new(own: Arc<Soloist>, app: Option<Arc<Desktop>>) -> Sound {
-        Sound { own, app, from_app: AtomicBool::new(false), window: None, from_window: AtomicBool::new(false), free: AtomicBool::new(false), tube: None, local: None, on_local: AtomicBool::new(false) }
+        Sound { own, app, from_app: AtomicBool::new(false), window: None, from_window: AtomicBool::new(false), free: AtomicBool::new(false), services: Vec::new(), service: AtomicUsize::new(0), tube: None, local: None, on_local: AtomicBool::new(false) }
     }
 
     /// The same with the YouTube Music window to choose as well.
@@ -57,6 +60,33 @@ impl Sound {
     /// The same with the station of the listener's own files.
     pub fn and_local(self, local: Option<Arc<Local>>) -> Sound {
         Sound { local, ..self }
+    }
+
+    /// The same with SoundCloud's and Apple Music's apps to choose as well.
+    pub fn and_services(self, services: Vec<Arc<Desktop>>) -> Sound {
+        Sound { services, ..self }
+    }
+
+    /// SoundCloud or Apple Music was chosen, or something else again. After `take_free`.
+    pub fn take_service(&self, which: Option<usize>) {
+        let now = which.filter(|which| *which < self.services.len()).map_or(0, |which| which + 1);
+        if self.service.swap(now, Ordering::Relaxed) != now {
+            self.own.park(now != 0 || self.unseen());
+        }
+    }
+
+    /// Which service's app the Spotify station takes its sound from, whichever station is listened to.
+    pub fn service_chosen(&self) -> Option<usize> {
+        self.service.load(Ordering::Relaxed).checked_sub(1)
+    }
+
+    /// The same while that station is the one listened to.
+    pub fn service(&self) -> Option<usize> {
+        self.service_chosen().filter(|_| self.local().is_none())
+    }
+
+    pub fn services_themselves(&self) -> &[Arc<Desktop>] {
+        &self.services
     }
 
     pub fn take_local(&self, on: bool) {
@@ -118,6 +148,30 @@ impl Sound {
         self.window_chosen() && self.local().is_none()
     }
 
+    /// Where the music comes from, for the page that says whether all is there.
+    pub fn music(&self) -> crate::check::Music {
+        use crate::check::Music;
+        match () {
+            () if self.local().is_some() => Music::Files,
+            () if self.window_chosen() => Music::Tube,
+            () if self.is_free() => Music::Free,
+            () if self.service_chosen().is_some() => Music::Service,
+            () => Music::Spotify,
+        }
+    }
+
+    /// What plays the music, for the page that says what the mod takes.
+    pub fn player(&self) -> crate::usage::Player {
+        use crate::usage::Player;
+        match self.own().process() {
+            _ if self.local().is_some() => Player::Inside,
+            _ if self.tube().is_some() => Player::Browser,
+            _ if matches!(self.from(), App::Open | App::Closed) => Player::App,
+            0 => Player::Nothing,
+            pid => Player::Own(pid),
+        }
+    }
+
     /// The window's side, chosen or not.
     pub fn window_itself(&self) -> Option<&Arc<Desktop>> {
         self.window.as_ref()
@@ -140,7 +194,11 @@ impl Sound {
         if let Some(side) = &self.window {
             side.want(window);
         }
-        let from = !window && from_app(self.app.is_some(), &self.own.link(), self.from_app.load(Ordering::Relaxed));
+        let service = self.service_chosen();
+        for (which, side) in self.services.iter().enumerate() {
+            side.want(service == Some(which));
+        }
+        let from = !window && service.is_none() && from_app(self.app.is_some(), &self.own.link(), self.from_app.load(Ordering::Relaxed));
         self.from_app.store(from, Ordering::Relaxed);
         if let Some(app) = &self.app {
             app.want(from);
@@ -157,6 +215,9 @@ impl Sound {
     fn app(&self) -> Option<&Arc<Desktop>> {
         if self.unseen() {
             return self.window.as_ref();
+        }
+        if let Some(which) = self.service_chosen() {
+            return self.services.get(which);
         }
         self.app.as_ref().filter(|_| self.from_app.load(Ordering::Relaxed))
     }
@@ -214,17 +275,20 @@ impl Sound {
         self.app().map_or_else(|| self.own.toggle_pause(), |app| app.toggle_pause())
     }
 
-    pub fn skip(&self, forward: bool) {
+    /// Goes to the next song or the one before. Gives what to tell the listener.
+    pub fn skip(&self, forward: bool) -> String {
         if let Some(local) = self.local() {
-            return local.skip(forward);
+            local.skip(forward);
+        } else if let Some(tube) = self.tube() {
+            tube.skip(forward);
+        } else if let Some(app) = self.app() {
+            if !app.skip(forward) {
+                return "Live radio: songs cannot be skipped".to_string();
+            }
+        } else {
+            self.own.skip(forward);
         }
-        if let Some(tube) = self.tube() {
-            return tube.skip(forward);
-        }
-        match self.app() {
-            Some(app) => app.skip(forward),
-            None => self.own.skip(forward),
-        }
+        (if forward { "Next" } else { "Previous" }).to_string()
     }
 
     /// False when what plays cannot be moved in.

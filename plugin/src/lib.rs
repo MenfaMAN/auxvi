@@ -29,6 +29,7 @@ pub mod brush;
 pub mod prefs;
 pub mod screen;
 pub mod search;
+pub mod service;
 pub mod setup;
 pub mod soloist;
 pub mod sound;
@@ -56,6 +57,8 @@ pub mod queued;
 pub mod same_song;
 // The page of the settings that says what works, and what the listener hears the station through.
 pub mod check;
+pub mod usage;
+pub mod beat;
 mod checker;
 mod listen;
 

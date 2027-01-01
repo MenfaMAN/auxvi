@@ -106,7 +106,7 @@ pub fn app_manager() -> Option<Manager> {
 /// The Spotify app's part of them, when the app runs and has one.
 pub fn app_session(manager: &Manager) -> Option<Session> {
     let sessions = manager.GetSessions().ok()?;
-    (0..sessions.Size().ok()?).filter_map(|at| sessions.GetAt(at).ok()).find(|session| session.SourceAppUserModelId().is_ok_and(|id| crate::desktop::is_spotify(&id.to_string())))
+    (0..sessions.Size().ok()?).filter_map(|at| sessions.GetAt(at).ok()).find(|session| session.SourceAppUserModelId().is_ok_and(|id| crate::desktop::is_source(&id.to_string())))
 }
 
 /// How shuffle and repeat stand in the Spotify app, as it tells Windows.

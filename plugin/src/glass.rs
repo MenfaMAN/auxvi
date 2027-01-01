@@ -689,7 +689,7 @@ impl Glass {
             }
             _ => {}
         }
-        if !now.uri.is_empty() {
+        if !now.uri.is_empty() && crate::service::has_times(now.length) {
             let done = if now.length > 0.0 { (now.seconds / now.length).clamp(0.0, 1.0) as f32 } else { 0.0 };
             if playing {
                 let [x, y, width] = NOW_BAR.map(|value| value as f32);
@@ -815,7 +815,7 @@ fn paint_pieces(canvas: &mut Canvas, fonts: &Fonts) {
 /// The station's sign and its name, along the top.
 fn paint_top(canvas: &mut Canvas, fonts: &Fonts) {
     screen::sign(canvas, App::NotUsed, SIDE as f32, 14.0, 30.0);
-    canvas.text(fonts, Face::Bold, 22.0, (SIDE + 40) as f32, 37.0, WHITE, if crate::ytmusic::chosen() { crate::ytmusic::STATION } else { "Spotify" });
+    canvas.text(fonts, Face::Bold, 22.0, (SIDE + 40) as f32, 37.0, WHITE, if crate::ytmusic::chosen() { crate::ytmusic::STATION } else { crate::service::chosen().map_or("Spotify", |service| service.name) });
 }
 
 fn paint_tabs(canvas: &mut Canvas, fonts: &Fonts, chosen: usize, accent: Color) {
@@ -860,8 +860,8 @@ fn paint_playing(canvas: &mut Canvas, fonts: &Fonts, covers: &Covers, now: &Now,
             App::WindowOpen => ("Nothing is playing", "Play something in its window"),
             App::WindowClosed => ("YouTube Music is not open", "Open it in the radio menu"),
         };
-        canvas.text_mid(fonts, Face::Bold, 28.0, middle, 546.0, WHITE, what);
-        canvas.text_mid(fonts, Face::Regular, 19.0, middle, 580.0, GREY, how);
+        canvas.text_mid(fonts, Face::Bold, 28.0, middle, 546.0, WHITE, &crate::service::named(what));
+        canvas.text_mid(fonts, Face::Regular, 19.0, middle, 580.0, GREY, &crate::service::named(how));
     } else {
         if let Some(image) = covers.get(&now.cover, NOW_COVER) {
             canvas.wash([0, 0, W, 520], CORNER, screen::tone(&image), 130);

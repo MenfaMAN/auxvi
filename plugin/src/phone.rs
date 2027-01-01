@@ -23,11 +23,11 @@ use crate::{folder, guard, plugin, vicehook};
 mod rest;
 
 /// The tile's name for VISE, and what the phone writes under it.
-/// The two services' tiles, numbered as `prefs::SOURCES`: opening one makes it the source.
-const TILES: [&str; 2] = ["spotify_radio", "youtube_radio"];
-const LABELS: [&str; 2] = ["Spotify", "YouTube Music"];
+/// The services' tiles: opening Spotify's or YouTube's makes it the source.
+const TILES: [&str; 4] = ["spotify_radio", "youtube_radio", "soundcloud_radio", "applemusic_radio"];
+const LABELS: [&str; 4] = ["Spotify", "YouTube Music", "SoundCloud", "Apple Music"];
 const ICON: u32 = 192;
-const ICON_NAMES: [&str; 2] = ["spotify_radio_phone_icon", "spotify_radio_phone_icon_yt"];
+const ICON_NAMES: [&str; 4] = ["spotify_radio_phone_icon", "spotify_radio_phone_icon_yt", "spotify_radio_phone_icon_sc", "spotify_radio_phone_icon_am"];
 /// Until the tile is taken it is asked for again this often.
 const ASK_EVERY: Duration = Duration::from_secs(2);
 const SAID_FOR: Duration = Duration::from_millis(2200);
@@ -282,23 +282,28 @@ fn stamp() -> String {
     format!("t={:.3}", plugin::micros() as f64 / 1e6)
 }
 
-/// Which of the tiles are on the phone: that of the service in use, and all while nothing is set up.
-fn tiles_kept(first: bool, tube: bool) -> [bool; 2] {
-    if first { [true; 2] } else { [!tube, tube] }
+/// Which of the tiles are on the phone: that of the service in use, and Spotify's and YouTube's while nothing is set up.
+fn tiles_kept(first: bool, uses: usize) -> [bool; TILES.len()] {
+    std::array::from_fn(|which| if first { which < 2 } else { which == uses })
+}
+
+/// The tile of the source numbered so in `prefs::SOURCES`.
+pub fn tile_of(source: usize) -> usize {
+    source.checked_sub(crate::prefs::SERVICES).map_or(source / 2, |service| 2 + service)
 }
 
 pub struct Phone {
     /// None when nothing can be painted (the PC has none of the fonts): no tile is asked for then.
     glass: Option<Glass>,
-    icons: [Option<game::Picture>; 2],
-    tiles: [Option<u32>; 2],
+    icons: [Option<game::Picture>; TILES.len()],
+    tiles: [Option<u32>; TILES.len()],
     /// Which of the two was opened last, and that it was just now (`take_wanted`).
     which: usize,
     wanted: bool,
     /// Nothing was chosen yet: the app opens on the choice of the source.
     pub first: bool,
-    /// The source is YouTube Music.
-    pub tube: bool,
+    /// The tile of the source: see `tile_of`.
+    pub uses: usize,
     asked_at: Option<Instant>,
     life: Life,
     /// Where the listener is in the app.
@@ -359,7 +364,7 @@ impl Phone {
         if glass.is_none() {
             vicehook::log("Spotify: phone: none of the fonts we draw with is on this PC: no app on the phone");
         }
-        Phone { glass, icons: [None; 2], tiles: [None; 2], which: 0, wanted: false, first: false, tube: false, asked_at: None, life: Life::default(), app: App::default(), player: Arc::default(), armed: false, pictures: [None; 3], said: None, up: false, up_since: None, last: None, pressed_at: None, back_at: None, drawn_as: None, read: None, read_at: None, probed_at: None, facts: Facts::default(), before: None, trace: None, targets_at: None, walled_at: None, walls: 0, inside: None, unseen: false, way: 0, poked: None, prompts: Vec::new(), home_said: Vec::new(), home_looked_at: None, shows: 1.0, steady_since: None, turned_at: None }
+        Phone { glass, icons: [None; TILES.len()], tiles: [None; TILES.len()], which: 0, wanted: false, first: false, uses: 0, asked_at: None, life: Life::default(), app: App::default(), player: Arc::default(), armed: false, pictures: [None; 3], said: None, up: false, up_since: None, last: None, pressed_at: None, back_at: None, drawn_as: None, read: None, read_at: None, probed_at: None, facts: Facts::default(), before: None, trace: None, targets_at: None, walled_at: None, walls: 0, inside: None, unseen: false, way: 0, poked: None, prompts: Vec::new(), home_said: Vec::new(), home_looked_at: None, shows: 1.0, steady_since: None, turned_at: None }
     }
 
     pub fn is_open(&self) -> bool {
@@ -400,7 +405,7 @@ impl Phone {
     /// The tile is asked for until VISE has taken it; it lands on the grid when the phone next comes up. Only the
     /// service that is set up has one.
     fn ask_for_tile(&mut self) {
-        let kept = tiles_kept(self.first, self.tube);
+        let kept = tiles_kept(self.first, self.uses);
         // Not under the listener's eyes, nor while the app is open from it.
         if !self.up && !self.is_open() {
             for which in (0..TILES.len()).filter(|which| !kept[*which]) {
@@ -420,7 +425,11 @@ impl Phone {
             }
             if self.icons[which].is_none() {
                 let mut icon = Canvas::new(ICON, ICON);
-                if which == 1 { crate::ytmusic::draw_sign(&mut icon, 0.0, 0.0, ICON as f32) } else { screen::draw_logo(&mut icon, 0.0, 0.0, ICON as f32) }
+                match which.checked_sub(2).and_then(crate::service::get) {
+                    Some(service) => service.draw_sign(&mut icon, 0.0, 0.0, ICON as f32),
+                    None if which == 1 => crate::ytmusic::draw_sign(&mut icon, 0.0, 0.0, ICON as f32),
+                    None => screen::draw_logo(&mut icon, 0.0, 0.0, ICON as f32),
+                }
                 self.icons[which] = game::Picture::set(ICON_NAMES[which], ICON, ICON, &icon.pixels);
             }
             match self.icons[which].and_then(|icon| game::add_tile(TILES[which], LABELS[which], icon)) {
@@ -925,7 +934,8 @@ mod tests {
 
     #[test]
     fn only_the_service_that_is_set_up_has_a_tile() {
-        assert_eq!([(true, false), (true, true), (false, false), (false, true)].map(|(first, tube)| tiles_kept(first, tube)), [[true; 2], [true; 2], [true, false], [false, true]]);
+        assert_eq!([(true, 0), (false, 0), (false, 1), (false, 3)].map(|(first, uses)| tiles_kept(first, uses)), [[true, true, false, false], [true, false, false, false], [false, true, false, false], [false, false, false, true]]);
+        assert_eq!([0, 1, 2, 3, 4, 5].map(tile_of), [0, 0, 1, 1, 2, 3]);
     }
 
     #[test]

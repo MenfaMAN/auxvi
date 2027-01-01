@@ -197,7 +197,7 @@ extern "C" fn sdl_axis(pad: *mut c_void, axis: i32) -> i16 {
         seen.store(value, Ordering::Relaxed);
     }
     #[cfg(feature = "robot")]
-    let value = if crate::robot::on() { if axis >= 4 { i16::from(crate::robot::state().2[axis as usize & 1]) * 128 } else { match axis { 2 => crate::robot::stick()[0], 3 => -crate::robot::stick()[1], _ => 0 } } } else { value };
+    let value = if crate::robot::on() { if axis >= 4 { i16::from(crate::robot::state().2[axis as usize & 1]) * 128 } else { match axis { 0 => crate::robot::left_stick()[0], 1 => -crate::robot::left_stick()[1], 2 => crate::robot::stick()[0], 3 => -crate::robot::stick()[1], _ => 0 } } } else { value };
     match axis {
         2 if wanted() => stick(value, 0, STICK.load(Ordering::Relaxed)).0,
         3 if wanted() => stick(0, value, STICK.load(Ordering::Relaxed)).1,
@@ -212,7 +212,7 @@ extern "system" fn xinput_state(slot: u32, state: *mut State) -> u32 {
     #[cfg(feature = "robot")]
     let answer = if crate::robot::on() && !state.is_null() {
         let (packet, buttons, triggers) = crate::robot::state();
-        unsafe { *state = State { packet, buttons, triggers, left: [0; 2], right: crate::robot::stick() } };
+        unsafe { *state = State { packet, buttons, triggers, left: crate::robot::left_stick(), right: crate::robot::stick() } };
         if slot == 0 { 0 } else { 1167 }
     } else {
         answer

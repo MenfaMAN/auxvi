@@ -37,6 +37,28 @@ pub fn level() -> &'static Level {
     &LEVELS[CHOSEN.load(Ordering::Relaxed)]
 }
 
+/// The processor's time these processes have had, in nanoseconds, and the memory that is only theirs.
+pub fn totals(pids: &[u32]) -> (u64, usize) {
+    let (mut time, mut memory) = (0u64, 0usize);
+    for pid in pids {
+        unsafe {
+            let Ok(process) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, *pid) else {
+                continue;
+            };
+            let [mut made, mut ended, mut kernel, mut user] = [FILETIME::default(); 4];
+            if GetProcessTimes(process, &raw mut made, &raw mut ended, &raw mut kernel, &raw mut user).is_ok() {
+                time += [kernel, user].iter().map(|time| u64::from(time.dwHighDateTime) << 32 | u64::from(time.dwLowDateTime)).sum::<u64>();
+            }
+            let mut counters = PROCESS_MEMORY_COUNTERS_EX2 { cb: size_of::<PROCESS_MEMORY_COUNTERS_EX2>() as u32, ..Default::default() };
+            if K32GetProcessMemoryInfo(process, (&raw mut counters).cast::<PROCESS_MEMORY_COUNTERS>(), counters.cb).as_bool() {
+                memory += counters.PrivateWorkingSetSize;
+            }
+            let _ = CloseHandle(process);
+        }
+    }
+    (time * 100, memory)
+}
+
 /// Reads what the browser takes, from one time to the next.
 #[derive(Default)]
 pub struct Meter {
@@ -45,23 +67,8 @@ pub struct Meter {
 
 impl Meter {
     pub fn read(&mut self, pids: &[u32]) {
-        let (mut time, mut memory) = (0u64, 0usize);
-        for pid in pids {
-            unsafe {
-                let Ok(process) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, *pid) else {
-                    continue;
-                };
-                let [mut made, mut ended, mut kernel, mut user] = [FILETIME::default(); 4];
-                if GetProcessTimes(process, &raw mut made, &raw mut ended, &raw mut kernel, &raw mut user).is_ok() {
-                    time += [kernel, user].iter().map(|time| u64::from(time.dwHighDateTime) << 32 | u64::from(time.dwLowDateTime)).sum::<u64>();
-                }
-                let mut counters = PROCESS_MEMORY_COUNTERS_EX2 { cb: size_of::<PROCESS_MEMORY_COUNTERS_EX2>() as u32, ..Default::default() };
-                if K32GetProcessMemoryInfo(process, (&raw mut counters).cast::<PROCESS_MEMORY_COUNTERS>(), counters.cb).as_bool() {
-                    memory += counters.PrivateWorkingSetSize;
-                }
-                let _ = CloseHandle(process);
-            }
-        }
+        let (nanos, memory) = totals(pids);
+        let time = nanos / 100;
         if let Some((at, had)) = self.before.replace((Instant::now(), time)) {
             // Time is counted in tenths of a microsecond; kept in thousandths of a core.
             let share = time.saturating_sub(had) as f64 / 1e7 / at.elapsed().as_secs_f64().max(0.1);

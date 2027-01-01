@@ -40,6 +40,7 @@ use crate::audio::{CHANNELS, RATE};
 use crate::even::Evener;
 use crate::soloist::{App, Now};
 use crate::tap::{self, DOWN, Flow, Held, Level, QUIET};
+use crate::service::{self, Service};
 use crate::{kept, ytmusic};
 
 /// The app's program. Both the build from Spotify's own installer and the one from the Store have it.
@@ -117,18 +118,28 @@ pub enum Program {
     Spotify,
     /// The YouTube Music window, which has this folder for its browser profile.
     Window(PathBuf),
+    /// SoundCloud's or Apple Music's own app.
+    App(&'static Service),
 }
 
 impl Program {
     /// Whose volume the file `note` is for: the guard is told no more than that file.
     pub fn of_note(note: &Path) -> Program {
+        if let Some(service) = service::of_note(note) {
+            return Program::App(service);
+        }
         if note.file_name().is_some_and(|name| name == ytmusic::NOTE) { Program::Window(note.with_file_name(ytmusic::FOLDER)) } else { Program::Spotify }
+    }
+
+    pub fn is_window(&self) -> bool {
+        matches!(self, Program::Window(_))
     }
 
     /// Its first process and all of them among `all`, the processes of the PC; None while it does not run.
     fn find(&self, all: &[(u32, u32, String)]) -> Option<(u32, Vec<u32>)> {
         match self {
             Program::Spotify => app_among(all),
+            Program::App(service) => service.among(all),
             Program::Window(profile) => {
                 // A browser may run on for a while without a window: that is a closed one to the listener.
                 let first = ytmusic::first_process(profile).filter(|first| ytmusic::has_window(*first))?;
@@ -141,6 +152,7 @@ impl Program {
     fn pids(&self, all: &[(u32, u32, String)]) -> Vec<u32> {
         match self {
             Program::Spotify => app_among(all).map(|(_, ours)| ours).unwrap_or_default(),
+            Program::App(service) => service.among(all).map(|(_, ours)| ours).unwrap_or_default(),
             Program::Window(profile) => ytmusic::first_process(profile).map(|first| ytmusic::tree(first, all)).unwrap_or_default(),
         }
     }
@@ -149,7 +161,7 @@ impl Program {
     /// be told without the list of the PC's processes: a Spotify app that was opened is found only in that.
     fn moved(&self, root: u32) -> bool {
         match self {
-            Program::Spotify => root != 0 && !runs(root),
+            Program::Spotify | Program::App(_) => root != 0 && !runs(root),
             Program::Window(profile) => ytmusic::first_process(profile).filter(|first| ytmusic::has_window(*first)).unwrap_or_default() != root,
         }
     }
@@ -161,7 +173,11 @@ impl Program {
 
     /// Its part of Windows' media controls.
     fn session(&self, manager: &Manager) -> Option<Session> {
-        let ours = if *self == Program::Spotify { is_spotify } else { ytmusic::is_session };
+        let ours = |id: &str| match self {
+            Program::Spotify => is_spotify(id),
+            Program::Window(_) => ytmusic::is_session(id),
+            Program::App(service) => service.is_session(id),
+        };
         let sessions = manager.GetSessions().ok()?;
         (0..sessions.Size().ok()?).filter_map(|at| sessions.GetAt(at).ok()).find(|session| session.SourceAppUserModelId().is_ok_and(|id| ours(&id.to_string())))
     }
@@ -169,8 +185,8 @@ impl Program {
     /// How it stands, for the rest of the station.
     fn stands(&self, open: bool) -> App {
         match (self, open) {
-            (Program::Spotify, true) => App::Open,
-            (Program::Spotify, false) => App::Closed,
+            (Program::Spotify | Program::App(_), true) => App::Open,
+            (Program::Spotify | Program::App(_), false) => App::Closed,
             (Program::Window(_), true) => App::WindowOpen,
             (Program::Window(_), false) => App::WindowClosed,
         }
@@ -180,13 +196,18 @@ impl Program {
     fn told(&self, line: &str) -> String {
         match self {
             Program::Spotify => line.to_string(),
+            Program::App(service) => line.replace("Spotify", service.name),
             Program::Window(_) => line.replace("the Spotify app", ytmusic::CALLED).replace("Spotify:", &format!("{}:", ytmusic::STATION)),
         }
     }
 
     /// What the guard did, written beside its note: read when an app was left turned down.
     fn guard_said(&self) -> &'static str {
-        if *self == Program::Spotify { "spotify-volume-guard.txt" } else { "ytmusic-volume-guard.txt" }
+        match self {
+            Program::Spotify => "spotify-volume-guard.txt",
+            Program::Window(_) => "ytmusic-volume-guard.txt",
+            Program::App(service) => service.guard,
+        }
     }
 }
 
@@ -252,6 +273,16 @@ pub fn app_among(processes: &[(u32, u32, String)]) -> Option<(u32, Vec<u32>)> {
     let started_by = |root: u32| ours.iter().filter(|(_, parent)| *parent == root).count();
     let root = ours.iter().filter(|(id, parent)| !all.contains(parent) || parent == id).map(|(id, _)| *id).max_by_key(|root| (started_by(*root), std::cmp::Reverse(*root)))?;
     Some((root, all))
+}
+
+/// The processes of the app that is the source: SoundCloud's or Apple Music's, else Spotify's.
+pub fn source_pids() -> Vec<u32> {
+    service::chosen().map_or(Program::Spotify, Program::App).pids(&processes())
+}
+
+/// The same by its name in Windows' media controls.
+pub fn is_source(id: &str) -> bool {
+    service::chosen().map_or_else(|| is_spotify(id), |service| service.is_session(id))
 }
 
 /// Whether the PC's processes are listed again, `since` it was done last, for an app that was `open` then and
@@ -370,7 +401,7 @@ pub enum Repair {
 pub fn repair(note: &Path) -> Repair {
     let program = Program::of_note(note);
     let ours = program.pids(&processes());
-    if program == Program::Spotify { repair_of(note, &ours) } else { repair_window(note, &program, &ours, controls_of_windows().as_ref()) }
+    if program.is_window() { repair_window(note, &program, &ours, controls_of_windows().as_ref()) } else { repair_of(note, &ours) }
 }
 
 /// `repair` for the window, whose processes are `ours`: only once it is silent.
@@ -546,7 +577,7 @@ pub fn guard(pid: u32, note: &Path) {
         return;
     }
     say("the program has ended with the app's volume still owed");
-    if program != Program::Spotify {
+    if program.is_window() {
         return guard_window(pid, note, &program, &say);
     }
     // Paused first, so that it does not come up loud on the speakers in the middle of a song.
@@ -554,7 +585,7 @@ pub fn guard(pid: u32, note: &Path) {
     if levels_of(&program).iter().any(|level| level.volume <= DOWN)
         && let Some(session) = session
         && read(&session).is_some_and(|media| media.playing)
-        && carry_out(&session, Command::Pause, Can::default())
+        && carry_out(&session, if matches!(program, Program::App(service) if service.live) && read(&session).is_some_and(|media| media.length_ms <= 0.0) { Command::Stop } else { Command::Pause }, Can::default())
     {
         say("the app was playing for the radio that is gone: paused");
         std::thread::sleep(SETTLE);
@@ -677,7 +708,12 @@ struct Seen {
     held_by_listener: bool,
     /// It is not let go while it plays, however long it takes to stop: the window.
     waited_for: bool,
+    /// Live radio: once stopped it does not start again from here, so it runs on unheard for `LIVE_STAYS`.
+    live: bool,
 }
+
+/// So long live radio runs on, silent, after nobody hears the station any more.
+const LIVE_STAYS: Duration = Duration::from_secs(600);
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Act {
@@ -727,7 +763,7 @@ impl Mind {
         let left = *self.left_at.get_or_insert(at);
         let gone = at.duration_since(left);
         // A moment's grace: the game's radio stops asking for an instant now and then.
-        if seen.wanted && gone < LEFT_AFTER {
+        if seen.wanted && (gone < LEFT_AFTER || seen.live && seen.playing && gone < LIVE_STAYS) {
             return vec![Act::TurnDown];
         }
         if seen.playing && (seen.waited_for || gone < LEFT_AFTER + GIVE_UP) {
@@ -752,6 +788,8 @@ impl Mind {
 enum Command {
     Play,
     Pause,
+    /// What a live station takes for a pause: see `Desktop::hush`.
+    Stop,
     Skip(bool),
     SeekTo(f64),
     Shuffle(bool),
@@ -784,6 +822,8 @@ struct Inner {
     /// The app is ours for now, and what the capture brings is its sound at the right level.
     /// When something was last asked of the unseen browser; None for a program that is not steered by us.
     stirred: Option<Instant>,
+    /// The listener paused live radio: the station is silent and the app runs on.
+    silenced: bool,
     holding: bool,
     taking: bool,
 }
@@ -916,7 +956,7 @@ impl Desktop {
     }
 
     fn is_window(&self) -> bool {
-        self.program != Program::Spotify
+        self.program.is_window()
     }
 
     /// Names the plugin's own file `library`: when the app is first turned down, Windows is asked to run
@@ -927,7 +967,11 @@ impl Desktop {
 
     /// The game wants `out.len() / 2` frames now. Never waits: what is not ready is silence.
     pub fn fill(&self, out: &mut [i16], own: bool) {
-        self.inner().sound.fill(out, own);
+        let mut inner = self.inner();
+        inner.sound.fill(out, own);
+        if inner.silenced && self.is_live(&inner) {
+            out.fill(0);
+        }
     }
 
     /// Whether the station takes its sound from the app. While it does not, the app is left alone.
@@ -982,7 +1026,7 @@ impl Desktop {
         };
         let behind = if inner.taking { CAPTURE_BEHIND_MS + (inner.sound.len() / CHANNELS) as f64 * 1000.0 / RATE as f64 } else { 0.0 };
         // The window tells the album a moment after the song, or never: it is no part of what the song is.
-        let album = if self.program == Program::Spotify { media.album.as_str() } else { "" };
+        let album = if self.is_window() { "" } else { media.album.as_str() };
         Now {
             uri: format!("app:{} / {} / {album}", media.title, media.artist),
             title: media.title.clone(),
@@ -990,7 +1034,7 @@ impl Desktop {
             episode: false,
             seconds: (media.place(unix_ms()) - behind).max(0.0) / 1000.0,
             length: media.length_ms / 1000.0,
-            paused: !media.playing,
+            paused: !media.playing || inner.silenced && self.is_live(&inner),
             shuffle: media.shuffle,
             volume: inner.volume,
             cover: inner.cover.as_ref().map(|(name, _)| name.clone()).unwrap_or_default(),
@@ -1010,7 +1054,13 @@ impl Desktop {
     /// Pauses or carries on. Gives whether it is paused now.
     pub fn toggle_pause(&self) -> bool {
         let mut inner = self.inner();
-        let pause = inner.media.as_ref().is_some_and(|media| media.playing);
+        let playing = inner.media.as_ref().is_some_and(|media| media.playing);
+        if playing && self.is_live(&inner) {
+            inner.silenced = !inner.silenced;
+            return inner.silenced;
+        }
+        inner.silenced = false;
+        let pause = playing;
         if !passed_on(if pause { Command::Pause } else { Command::Play }, inner.holding) {
             return true;
         }
@@ -1023,11 +1073,16 @@ impl Desktop {
         pause
     }
 
-    pub fn skip(&self, forward: bool) {
+    /// False on live radio: its app says yes to a skip and plays on.
+    pub fn skip(&self, forward: bool) -> bool {
         let mut inner = self.inner();
+        if self.is_live(&inner) {
+            return false;
+        }
         if passed_on(Command::Skip(forward), inner.holding) {
             inner.commands.push(Command::Skip(forward));
         }
+        true
     }
 
     /// False when the app does not let what plays be moved in.
@@ -1144,7 +1199,11 @@ impl Desktop {
 
     /// Where it is kept how far the app's own slider was down.
     fn slider_file(&self) -> PathBuf {
-        self.note.with_file_name(if self.program == Program::Spotify { "spotify-app-slider.txt" } else { "ytmusic-slider.txt" })
+        self.note.with_file_name(match &self.program {
+            Program::Spotify => "spotify-app-slider.txt",
+            Program::Window(_) => "ytmusic-slider.txt",
+            Program::App(service) => service.slider,
+        })
     }
 
     /// Writes down how far the app's own slider is down when that is another than the one `kept`, so that the
@@ -1177,6 +1236,7 @@ impl Desktop {
         if let Some(session) = &session {
             let can = self.inner().media.as_ref().map(|media| media.can).unwrap_or_default();
             for command in commands {
+                let command = if command == Command::Pause { self.hush() } else { command };
                 // Let go of since it was asked for: see `passed_on`.
                 if !passed_on(command, watch.mind.holding) {
                     continue;
@@ -1201,7 +1261,7 @@ impl Desktop {
             if playing && inner.held_at.is_some_and(|at| at.elapsed() >= ASK_EVERY) {
                 inner.held_by_listener = false;
             }
-            Seen { wanted: inner.wanted && watch.root != 0, listening: inner.sound.listening(), own: inner.sound.own(), playing, down: watch.down, held_by_listener: inner.held_by_listener, waited_for: self.is_window() }
+            Seen { wanted: inner.wanted && watch.root != 0, listening: inner.sound.listening(), own: inner.sound.own(), playing, down: watch.down, held_by_listener: inner.held_by_listener, waited_for: self.waits(), live: self.is_live(&inner) }
         };
         if seen.waited_for && watch.mind.holding && !seen.playing && !(seen.wanted && seen.listening) {
             seen.playing = self.still_heard(watch);
@@ -1216,7 +1276,7 @@ impl Desktop {
                         continue;
                     }
                     watch.catch_until = (act == Act::Play).then(|| Instant::now() + ASK_EVERY);
-                    let asked = session.as_ref().is_some_and(|session| carry_out(session, if act == Act::Play { Command::Play } else { Command::Pause }, Can::default()));
+                    let asked = session.as_ref().is_some_and(|session| carry_out(session, if act == Act::Play { Command::Play } else { self.hush() }, Can::default()));
                     watch.read_at = None;
                     if act == Act::Pause && self.is_window() && std::mem::replace(&mut watch.asked_for, watch.mind.left_at) == watch.mind.left_at {
                         self.say_it_plays_on(watch);
@@ -1237,12 +1297,28 @@ impl Desktop {
         self.tell_flow(watch);
     }
 
+    /// It is held until it is silent, whatever it says of itself: the window, and SoundCloud's and Apple Music's apps.
+    fn waits(&self) -> bool {
+        self.program != Program::Spotify
+    }
+
+    /// Live radio plays: it tells no length, and takes no pause.
+    fn is_live(&self, inner: &Inner) -> bool {
+        matches!(self.program, Program::App(service) if service.live) && inner.media.as_ref().is_some_and(|media| media.length_ms <= 0.0)
+    }
+
+    /// How it is made silent. Apple's live radio says it is paused and plays on: that is stopped.
+    fn hush(&self) -> Command {
+        let live = matches!(self.program, Program::App(service) if service.live) && self.inner().media.as_ref().is_none_or(|media| media.length_ms <= 0.0);
+        if live { Command::Stop } else { Command::Pause }
+    }
+
     /// Whether the window still gives sound, looked at now and then.
     fn still_heard(&self, watch: &mut Watch) -> bool {
         match watch.heard {
             Some((at, heard)) if at.elapsed() < HEAR_EVERY => heard,
             _ => {
-                let heard = gives_sound(&watch.known);
+                let heard = gives_sound(if self.is_window() { &watch.known } else { &watch.pids });
                 watch.heard = Some((Instant::now(), heard));
                 heard
             }
@@ -1389,7 +1465,7 @@ impl Desktop {
         }
         self.start_the_guard();
         let down = tap::turn_down(&ours);
-        if let (Some(_), Some(level), true) = (down.filter(|down| down.was.volume > DOWN), watch.owed, self.program != Program::Spotify) {
+        if let (Some(_), Some(level), true) = (down.filter(|down| down.was.volume > DOWN), watch.owed, self.is_window()) {
             kept::mend_all(level.volume);
         }
         watch.meet(strange.take());
@@ -1536,8 +1612,15 @@ impl Desktop {
     fn leave(&self, watch: &mut Watch) {
         if watch.mind.holding {
             let playing = self.inner().media.as_ref().is_some_and(|media| media.playing);
-            if playing && watch.manager.as_ref().and_then(|manager| self.program.session(manager)).is_some_and(|session| carry_out(&session, Command::Pause, Can::default())) {
+            if playing && watch.manager.as_ref().and_then(|manager| self.program.session(manager)).is_some_and(|session| carry_out(&session, self.hush(), Can::default())) {
                 std::thread::sleep(SETTLE);
+            }
+            // Not turned up in the middle of its sound: it is given a moment more to end.
+            for _ in 0..20 {
+                if self.program == Program::Spotify || self.is_window() || !gives_sound(&watch.pids) {
+                    break;
+                }
+                std::thread::sleep(HEAR_EVERY);
             }
             watch.mind = Mind::default();
         }
@@ -1568,6 +1651,8 @@ fn read(session: &Session) -> Option<Media> {
     let timeline = session.GetTimelineProperties().ok();
     let ms = |ticks: i64| ticks as f64 / 10_000.0;
     let (position_ms, length_ms, stamp_ms) = timeline.map_or((0.0, 0.0, 0.0), |timeline| (timeline.Position().map_or(0.0, |at| ms(at.Duration)), timeline.EndTime().map_or(0.0, |end| ms(end.Duration)), timeline.LastUpdatedTime().map_or(0.0, |at| (ms(at.UniversalTime) - TO_UNIX_MS).max(0.0))));
+    // SoundCloud's app and Apple's live radio tell no times: nothing is known then of where it is, nor can it be moved in.
+    let (position_ms, stamp_ms) = if length_ms > 0.0 { (position_ms, stamp_ms) } else { (0.0, 0.0) };
     Some(Media {
         title: text(properties.Title()),
         artist: text(properties.Artist()),
@@ -1577,7 +1662,7 @@ fn read(session: &Session) -> Option<Media> {
         stamp_ms,
         length_ms,
         shuffle: info.IsShuffleActive().and_then(|shuffle| shuffle.Value()).unwrap_or(false),
-        can: Can { play: can(&|controls| controls.IsPlayEnabled()), pause: can(&|controls| controls.IsPauseEnabled()), next: can(&|controls| controls.IsNextEnabled()), previous: can(&|controls| controls.IsPreviousEnabled()), seek: can(&|controls| controls.IsPlaybackPositionEnabled()), shuffle: can(&|controls| controls.IsShuffleEnabled()) },
+        can: Can { play: can(&|controls| controls.IsPlayEnabled()), pause: can(&|controls| controls.IsPauseEnabled()), next: can(&|controls| controls.IsNextEnabled()), previous: can(&|controls| controls.IsPreviousEnabled()), seek: length_ms > 0.0 && can(&|controls| controls.IsPlaybackPositionEnabled()), shuffle: can(&|controls| controls.IsShuffleEnabled()) },
     })
 }
 
@@ -1605,6 +1690,7 @@ fn carry_out(session: &Session, command: Command, can: Can) -> bool {
     let asked = match command {
         Command::Play => session.TryPlayAsync(),
         Command::Pause => session.TryPauseAsync(),
+        Command::Stop => session.TryStopAsync(),
         Command::Skip(true) => session.TrySkipNextAsync(),
         Command::Skip(false) => session.TrySkipPreviousAsync(),
         Command::SeekTo(_) if !can.seek => return false,
@@ -1743,7 +1829,7 @@ mod tests {
         assert!(app.inner().commands.is_empty());
     }
 
-    const TUNED: Seen = Seen { wanted: true, listening: true, own: true, playing: false, down: false, held_by_listener: false, waited_for: false };
+    const TUNED: Seen = Seen { wanted: true, listening: true, own: true, playing: false, down: false, held_by_listener: false, waited_for: false, live: false };
 
     #[test]
     fn tuning_in_turns_the_app_down_first_and_then_starts_it_once() {
@@ -1935,5 +2021,24 @@ mod tests {
         assert_eq!(mind.decide(not_wanted, at(5_080)), [Act::TurnDown, Act::Pause]);
         assert_eq!(mind.decide(Seen { playing: false, ..not_wanted }, at(5_120)), [Act::TurnDown]);
         assert_eq!(mind.decide(Seen { playing: false, ..not_wanted }, at(5_600)), [Act::GiveBack]);
+    }
+
+    #[test]
+    fn live_radio_runs_on_unheard_for_a_while_and_is_there_when_the_listener_comes_back() {
+        let (mut mind, start) = (Mind::default(), Instant::now());
+        let at = |seconds: u64| start + Duration::from_secs(seconds);
+        let live = Seen { down: true, playing: true, waited_for: true, live: true, ..TUNED };
+        let away = Seen { listening: false, own: false, ..live };
+        mind.decide(live, at(0));
+        for seconds in [10, 11, 60, 500] {
+            assert_eq!(mind.decide(away, at(seconds)), [Act::TurnDown], "{seconds}");
+        }
+        assert_eq!(mind.decide(live, at(501)), [Act::TurnDown]);
+        mind.decide(away, at(510));
+        assert!(mind.decide(away, at(1_111)).contains(&Act::Pause));
+        // Another source was chosen: it is stopped at once.
+        let (mut mind, other) = (Mind::default(), Seen { wanted: false, ..away });
+        mind.decide(live, at(0));
+        assert!(mind.decide(other, at(1)).contains(&Act::Pause));
     }
 }

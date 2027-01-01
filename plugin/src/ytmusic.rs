@@ -305,12 +305,17 @@ pub fn draw_sign(canvas: &mut Canvas, x: f32, y: f32, size: f32) {
 
 /// The station's tile on the radio menu while this is the source, as a PNG.
 pub fn tile() -> Option<Vec<u8>> {
+    tile_of(&draw_sign)
+}
+
+/// A tile with the sign that `sign` draws.
+pub fn tile_of(sign: &dyn Fn(&mut Canvas, f32, f32, f32)) -> Option<Vec<u8>> {
     const SIDE: u32 = crate::logo::SIZE;
     // Drawn large and made small: smooth edges.
     let mut canvas = Canvas::new(SIDE * 4, SIDE * 4);
     canvas.fill([0, 0, SIDE as i32 * 4, SIDE as i32 * 4], INK);
     let side = (SIDE * 4) as f32;
-    draw_sign(&mut canvas, side * 0.16, side * 0.16, side * 0.68);
+    sign(&mut canvas, side * 0.16, side * 0.16, side * 0.68);
     let large = image::RgbaImage::from_raw(canvas.width, canvas.height, canvas.pixels)?;
     let small = image::imageops::resize(&large, SIDE, SIDE, image::imageops::FilterType::Triangle);
     let mut png = std::io::Cursor::new(Vec::new());

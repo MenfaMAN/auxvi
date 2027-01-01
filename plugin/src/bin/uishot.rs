@@ -237,6 +237,11 @@ fn main() {
         shoot("c7-all-of-it-red", &browser, &playing, &troubled, &connected, true);
         let unknown = Facts { version: Some(Version::Other { whole: true }), vise: None, player: Player::Starting, answered: None, headphones: None, sounds: Sounds::Waiting, ..check::all_well() };
         shoot("c8-nothing-known-yet", &browser, &playing, &unknown, &connected, true);
+        grid::step(&mut browser, Way::Right, &library);
+        screen.stay = Foot::Inside { pad: true, lasts: Some(10) };
+        screen.uses = spotify_radio::usage::lines(Some(&spotify_radio::usage::example()), 16).to_vec();
+        let sprites = settle(&mut screen, &|screen| screen.panel(&browser, &library, &playing, &pad, &connected, Look::of(&prefs)));
+        save("c9-what-it-uses", &screen, &sprites);
         STOP.store(true, Ordering::SeqCst);
         return;
     }

@@ -115,10 +115,11 @@ pub fn tile_rect(slot: usize) -> [f32; 4] {
 /// The page: its head, then a tile per device with its picture, its name and whether it plays.
 pub fn paint(canvas: &mut Canvas, fonts: &Fonts, view: &View, accent: Color) {
     let (left, middle) = (LEFT as f32, (LEFT + RIGHT) as f32 / 2.0);
-    canvas.text(fonts, Face::Bold, 14.0, left, 46.0, GREY, "SPOTIFY CONNECT");
+    canvas.text(fonts, Face::Bold, 14.0, left, 46.0, GREY, if crate::service::chosen().is_some() { "" } else { "SPOTIFY CONNECT" });
     canvas.text(fonts, Face::Bold, 38.0, left, 90.0, WHITE, "Devices");
-    canvas.text(fonts, Face::Regular, 18.0, left, 122.0, GREY, "Where Spotify plays. Pick one to move what is playing there; pick the car to bring it back.");
+    canvas.text(fonts, Face::Regular, 18.0, left, 122.0, GREY, if crate::service::chosen().is_some() { "" } else { "Where Spotify plays. Pick one to move what is playing there; pick the car to bring it back." });
     let nothing = match view.needs {
+        _ if crate::service::chosen().is_some() => Some("It plays in this car"),
         Needs::Login => Some("Your devices show here once the library is connected in Settings"),
         Needs::Again => Some("Log in once more in Settings to see and switch your devices"),
         Needs::Window => Some(crate::ytmusic::IN_ITS_WINDOW),

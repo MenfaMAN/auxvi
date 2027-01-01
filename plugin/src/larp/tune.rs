@@ -21,6 +21,8 @@ struct Aligned<T>(T);
 const PLAYER: u64 = 0x6471_F11F_F69D_8A77;
 const VEHICLE_OF: u64 = 0xE5D1_5782_9F6B_52FE;
 const RADIO_ON: u64 = 0x31B0_1D2D_A84E_FE7B;
+/// Asked with no: with yes it says yes for a radio that is off.
+const IS_ON: u64 = 0x2D6C_7D8A_7350_6B74;
 /// `AUDIO::_GET_ENTITY_RADIO_STATION(entity) -> u32`: the hash of the station a car's radio is playing, 0
 /// without one.
 const RADIO_OF: u64 = 0x3834_62BD_52AD_0E50;
@@ -56,7 +58,6 @@ pub const KNOWN: [Signature; 8] = [
 /// Whether the radio of the car the player sits in is switched on: `AUDIO::_GET_ENTITY_RADIO_IS_ON(entity) -> bool`.
 /// With it off the car still names its last station. Script thread only.
 pub fn car_is_on() -> bool {
-    const IS_ON: u64 = 0x2D6C_7D8A_7350_6B74;
     let ped = vicehook::native(PLAYER, &[]);
     let vehicle = if ped == [0; 2] { ped } else { vicehook::native(VEHICLE_OF, &[ped[0], ped[1], NO]) };
     vehicle != [0; 2] && vicehook::native(IS_ON, &[vehicle[0], vehicle[1]])[0] & 0xFF != 0
@@ -182,7 +183,10 @@ fn tune(vehicle: [u64; 2], hash: u32) -> bool {
     let Some(station) = station_of(hash) else {
         return false;
     };
-    vicehook::native(RADIO_ON, &[vehicle[0], vehicle[1], YES]);
+    // One that is on is not switched on again: switched on by a script it may stay on with the engine off.
+    if vicehook::native(IS_ON, &[vehicle[0], vehicle[1], NO])[0] & 0xFF == 0 {
+        vicehook::native(RADIO_ON, &[vehicle[0], vehicle[1], YES]);
+    }
     let body: Body = game(BODY);
     let find: Emitter = game(EMITTER);
     let priority: Priority = game(PRIORITY);

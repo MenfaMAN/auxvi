@@ -59,7 +59,7 @@ impl Checker {
         let (asked, sounding) = station.sound.hearing();
         let sounds = self.sounds(&Heard { picked: !playing.uri.is_empty(), paused: playing.paused, elsewhere: station.elsewhere.clone(), asked: station.tuned && asked, sounding: station.tuned && sounding }, now);
         let (app, player, login) = station.connect.stands();
-        let facts = Facts { version: self.version, vise: Some(larp::vise_answers()), app, player, login, answered: station.library.answered(), headphones: self.headphones, sounds, demo: station.demo };
+        let facts = Facts { version: self.version, vise: Some(larp::vise_answers()), music: station.sound.music(), app, player, login, answered: station.library.answered(), headphones: self.headphones, sounds, demo: station.demo };
         let lines = check::lines(&facts, take, device).to_vec();
         self.tell(&lines, open);
         lines

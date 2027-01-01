@@ -41,6 +41,7 @@ pub enum Stop {
     /// The chip "Is it working?" at the end of the row of kinds, there with the settings; and its page, opened.
     Check,
     CheckPage,
+    UsesPage,
     /// Play or Shuffle of what is opened, and a row of it.
     Button(usize),
     Row(usize),
@@ -172,6 +173,7 @@ fn stop_in(browser: &Browser, view: &View) -> Stop {
         check::At::Elsewhere => {}
         check::At::Chip => return Stop::Check,
         check::At::Page => return Stop::CheckPage,
+        check::At::Uses => return Stop::UsesPage,
     }
     if let Some(chip) = browser.chip {
         return Stop::Chip(chip.min(CHIPS - 1));
@@ -254,14 +256,17 @@ pub fn step(browser: &mut Browser, way: Way, library: &Library) -> bool {
         let to = match way {
             Way::Left => at & !1,
             Way::Right => at | 1,
-            Way::Up => at & !2,
-            Way::Down => at | 2,
+            Way::Up => if at >= 2 { at - 2 } else { at },
+            Way::Down => if at + 2 < crate::prefs::SOURCES.len() { at + 2 } else { at },
         };
         browser.choosing = Some(to);
         return to != at;
     }
     if crate::ytmusic::chosen() {
         return step_tube(browser, way, library);
+    }
+    if let Some(service) = crate::service::chosen() {
+        return step_service(browser, way, library, service.side);
     }
     let before = browser.place();
     let view = view(browser, library);
@@ -289,8 +294,10 @@ pub fn step(browser: &mut Browser, way: Way, library: &Library) -> bool {
         (Stop::Now, Way::Up) => to_chip(browser, 0),
         (Stop::Now, Way::Right) => into(browser, &view, false),
         (Stop::Now, _) => {}
-        // Read as a whole: only the buttons that take and go back do anything on it.
-        (Stop::CheckPage, _) => {}
+        // Read as a whole: beside it is only the other page.
+        (Stop::CheckPage, Way::Right) => browser.check = check::At::Uses,
+        (Stop::UsesPage, Way::Left) => browser.check = check::At::Page,
+        (Stop::CheckPage | Stop::UsesPage, _) => {}
         (Stop::Check, Way::Left) => to_tabs(browser),
         (Stop::Check, Way::Down) => into(browser, &view, true),
         (Stop::Check, _) => {}
@@ -374,6 +381,47 @@ pub fn step(browser: &mut Browser, way: Way, library: &Library) -> bool {
 /// The same on the YouTube page (`tube_view`): the kinds stand down its left side, what plays is the bar
 /// along its foot with shuffle and repeat at its right end, and what is opened has its two buttons left of
 /// its songs.
+/// The same on the pages laid out as SoundCloud's and Apple Music's apps are. `side`: the kinds stand down the left
+/// under the bar of what plays; else they stand along the top, and what plays is under them at the left.
+pub fn step_service(browser: &mut Browser, way: Way, library: &Library, side: bool) -> bool {
+    let before = browser.place();
+    let view = view(browser, library);
+    let (back, on, inward) = if side { (Way::Up, Way::Down, Way::Right) } else { (Way::Left, Way::Right, Way::Down) };
+    match (stop_in(browser, &view), way) {
+        (Stop::CheckPage, Way::Right) => browser.check = check::At::Uses,
+        (Stop::UsesPage, Way::Left) => browser.check = check::At::Page,
+        (Stop::CheckPage | Stop::UsesPage, _) => {}
+        (Stop::Check, Way::Down) => into(browser, &view, true),
+        (Stop::Check, Way::Left) => if side { to_now(browser) } else { to_tabs(browser) },
+        (Stop::Check, _) => {}
+        (Stop::Now, Way::Down) if side => into(browser, &view, true),
+        (Stop::Now, Way::Left) if side => to_tabs(browser),
+        (Stop::Now, Way::Right) if side && browser.tab == SETTINGS => check::to_chip(browser),
+        (Stop::Now, Way::Up) if !side => to_tabs(browser),
+        (Stop::Now, Way::Right) if !side => into(browser, &view, false),
+        (Stop::Now, _) => {}
+        (Stop::Setting(0), Way::Up) => if side { check::to_chip(browser) } else { to_tabs(browser) },
+        (Stop::Setting(row), Way::Up) if !empty(&view) => browser.setting = row - 1,
+        (Stop::Setting(row), Way::Down) if !empty(&view) => browser.setting = (row + 1).min(browser.settings.saturating_sub(1)),
+        (Stop::Setting(_), Way::Left) => if side { to_tabs(browser) } else { to_now(browser) },
+        (Stop::Setting(_), _) => {}
+        // On the row of kinds, or on a page with nothing to be on, which comes to the same.
+        (_, way) => {
+            to_tabs(browser);
+            let kinds = browser.kinds;
+            let at = kinds.iter().position(|kind| *kind == browser.tab).unwrap_or(0);
+            if way == back {
+                if at == 0 { to_now(browser) } else { browser.tab = kinds[at - 1] }
+            } else if way == on {
+                if at + 1 < kinds.len() { browser.tab = kinds[at + 1] } else if !side { check::to_chip(browser) }
+            } else if way == inward {
+                if empty(&view) { to_now(browser) } else { into(browser, &view, true) }
+            }
+        }
+    }
+    browser.place() != before
+}
+
 pub fn step_tube(browser: &mut Browser, way: Way, library: &Library) -> bool {
     let before = browser.place();
     let view = view(browser, library);
@@ -384,7 +432,9 @@ pub fn step_tube(browser: &mut Browser, way: Way, library: &Library) -> bool {
         at = Stop::Tab(browser.tab);
     }
     match (at, way) {
-        (Stop::CheckPage | Stop::Device(_), _) => {}
+        (Stop::CheckPage, Way::Right) => browser.check = check::At::Uses,
+        (Stop::UsesPage, Way::Left) => browser.check = check::At::Page,
+        (Stop::CheckPage | Stop::UsesPage | Stop::Device(_), _) => {}
         (Stop::Check, Way::Down) => into(browser, &view, true),
         (Stop::Check, Way::Left) => to_tabs(browser),
         (Stop::Check, _) => {}
@@ -548,7 +598,7 @@ pub fn back(browser: &mut Browser) -> bool {
 /// Nothing is opened: on a pad, where LB and RB turn the kinds, the button that goes back leaves from here.
 pub fn at_top(browser: &Browser) -> bool {
     let within_the_search = browser.searching() && browser.chip.is_none() && browser.search.in_results;
-    browser.choosing.is_none() && browser.detail.is_none() && browser.device.is_none() && browser.check != check::At::Page && !within_the_search
+    browser.choosing.is_none() && browser.detail.is_none() && browser.device.is_none() && !browser.check.is_open() && !within_the_search
 }
 
 /// On to the first thing of the page in view; with nothing in it, the row of kinds.
@@ -593,13 +643,15 @@ mod tests {
     const WAYS: [Way; 4] = [Way::Up, Way::Down, Way::Left, Way::Right];
 
     #[test]
-    fn the_choice_of_the_source_is_two_over_two_and_the_first_time_there_is_no_way_round_it() {
+    fn the_choice_of_the_source_is_two_in_a_row_and_the_first_time_there_is_no_way_round_it() {
         let library = library();
         let mut browser = Browser::on(HOME, 8);
         (browser.choosing, browser.first_choice) = (Some(0), true);
         step(&mut browser, Way::Right, &library);
         step(&mut browser, Way::Down, &library);
-        assert!(!step(&mut browser, Way::Down, &library));
+        step(&mut browser, Way::Down, &library);
+        assert!(!step(&mut browser, Way::Down, &library) && browser.choosing == Some(5));
+        step(&mut browser, Way::Up, &library);
         assert_eq!(press(&mut browser, Key::Take, &library), Asked::Choose(3));
         assert!(back(&mut browser) && browser.choosing.is_some());
         browser.first_choice = false;
@@ -653,6 +705,30 @@ mod tests {
         browser.enter();
         step(&mut browser, Way::Left, &library);
         assert_eq!(stop(&browser, &library), Stop::Tab(crate::browse::ALBUMS));
+    }
+
+    #[test]
+    fn on_soundclouds_and_apple_musics_pages_everything_is_reached_and_nothing_else() {
+        let nothing = Library::none();
+        for side in [false, true] {
+            let mut browser = Browser::on(HOME, 11);
+            browser.only(&crate::browse::NO_LIBRARY);
+            to_tabs(&mut browser);
+            let (mut seen, mut open) = (HashSet::from([(browser.tab, stop(&browser, &nothing))]), vec![browser.place()]);
+            while let Some(place) = open.pop() {
+                for way in WAYS {
+                    browser.return_to(&place);
+                    step_service(&mut browser, way, &nothing, side);
+                    if seen.insert((browser.tab, stop(&browser, &nothing))) {
+                        open.push(browser.place());
+                    }
+                }
+            }
+            let mut wanted: HashSet<(usize, Stop)> = [HOME, SETTINGS].into_iter().flat_map(|tab| [(tab, Stop::Tab(tab)), (tab, Stop::Now)]).collect();
+            wanted.extend((0..11).map(|row| (SETTINGS, Stop::Setting(row))));
+            wanted.insert((SETTINGS, Stop::Check));
+            assert_eq!(seen, wanted, "{side}");
+        }
     }
 
     fn entries(kind: &str, count: usize) -> Vec<Entry> {
@@ -711,7 +787,7 @@ mod tests {
             Stop::Tab(tab) => tab == browser.tab && browser.detail.is_none() && browser.device.is_none(),
             Stop::Card(card) => browser.detail.is_none() && card < browser.cards(library).len(),
             Stop::Setting(row) => browser.tab == SETTINGS && row < browser.settings,
-            Stop::Check | Stop::CheckPage => browser.tab == SETTINGS && browser.detail.is_none() && browser.device.is_none(),
+            Stop::Check | Stop::CheckPage | Stop::UsesPage => browser.tab == SETTINGS && browser.detail.is_none() && browser.device.is_none(),
             Stop::Button(button) => browser.detail.is_some() && button < BUTTONS,
             Stop::Row(row) => browser.detail.as_ref().is_some_and(|detail| row < library.get(&detail.source).rows.len()),
             Stop::Device(device) => device < browser.devices,
@@ -895,7 +971,7 @@ mod tests {
         assert_eq!((go(&mut browser, &[Down]), go(&mut browser, &[Up])), (Stop::Setting(0), Stop::Tab(SETTINGS)));
         // The page "Is it working?": opened from its chip, not walked, and left the way it was come to.
         assert_eq!((go(&mut browser, &[Right]), press(&mut browser, Key::Take, &library), stop(&browser, &library)), (Stop::Check, Asked::Nothing, Stop::CheckPage));
-        assert_eq!((go(&mut browser, &[Down, Up, Left, Right]), back_word(&browser, false), back(&mut browser), stop(&browser, &library)), (Stop::CheckPage, "Back", false, Stop::Check));
+        assert_eq!((go(&mut browser, &[Down, Up, Left, Right, Right, Up, Left]), back_word(&browser, false), back(&mut browser), stop(&browser, &library)), (Stop::CheckPage, "Back", false, Stop::Check));
         assert_eq!((go(&mut browser, &[Down]), go(&mut browser, &[Up, Right])), (Stop::Setting(0), Stop::Check));
         assert_eq!((back(&mut browser), stop(&browser, &library), back(&mut browser)), (false, Stop::Tab(SETTINGS), true));
         // The search: over the letters as over a keyboard, down into what was found, back up to the letter.

@@ -94,6 +94,48 @@ fn main() {
     settle(&of_free, &covers, || glass.app_page(&phone, &of_free, &view, &nothing, Look::of(&prefs), true, ""));
     keep("a2-phone-choice", &glass);
 
+    // SoundCloud and Apple Music: the choice, what plays, nothing yet, the settings, the phone.
+    let none = Library::none();
+    for (which, name) in [(0, "soundcloud"), (1, "applemusic")] {
+        spotify_radio::service::choose(Some(which));
+        let songs: Vec<_> = spotify_radio::demo::lists().into_iter().filter(|(source, _)| matches!(source, spotify_radio::library::Source::Tracks(_))).flat_map(|(_, rows)| rows).collect();
+        for song in songs.iter().skip(which * 5).step_by(3).take(5) {
+            spotify_radio::service::heard(&Now { title: song.title.clone(), by: song.by.clone(), cover: song.image.clone(), ..Now::default() });
+        }
+        let song = &songs[which * 5 + 12];
+        prefs.source = spotify_radio::prefs::SERVICES + which;
+        screen.anew();
+        let mut choice = Browser::on(0, 8);
+        choice.choosing = Some(prefs.source);
+        let sprites = settle(&none, &covers, || screen.panel(&choice, &none, &nothing, &pad, &[], Look::of(&prefs)));
+        save(out, &format!("s{which}-choice"), &under, &screen.layers, &sprites);
+        let mut home = Browser::on(browse::HOME, 11);
+        home.only(&browse::NO_LIBRARY);
+        home.enter();
+        for (state, now) in [("closed", Now { app: App::Closed, ..nothing.clone() }), ("open", Now { app: App::Open, ..nothing.clone() }), ("plays", Now { app: App::Open, uri: "app:x".into(), title: song.title.clone(), by: song.by.clone(), cover: song.image.clone(), paused: false, volume: 60, ready: true, ..Now::default() })] {
+            let sprites = settle(&none, &covers, || screen.panel(&home, &none, &now, &pad, &[], Look::of(&prefs)));
+            save(out, &format!("s{which}-{state}"), &under, &screen.layers, &sprites);
+            let sprites = settle(&none, &covers, || screen.bar(&now, true, &pad, "Play something in its app", Look::of(&prefs)));
+            save(out, &format!("s{which}-bar-{state}"), &under, &screen.layers, &sprites);
+            let phone = Phone::default();
+            let view = View::default();
+            settle(&none, &covers, || glass.app_page(&phone, &none, &view, &now, Look::of(&prefs), true, ""));
+            keep(&format!("s{which}-phone-{state}"), &glass);
+        }
+        let lines = screen::lines(&spotify_radio::service::get(which).expect(name).rows(true, "A"), &prefs);
+        let mut settings = Browser::on(browse::SETTINGS, lines.len());
+        settings.only(&browse::NO_LIBRARY);
+        settings.enter();
+        let open = Now { app: App::Open, ..nothing.clone() };
+        let sprites = settle(&none, &covers, || screen.panel(&settings, &none, &open, &pad, &lines, Look::of(&prefs)));
+        save(out, &format!("s{which}-settings"), &under, &screen.layers, &sprites);
+    }
+    spotify_radio::service::choose(None);
+    screen.anew();
+    if std::env::var_os("SERVICES_ONLY").is_some() {
+        return;
+    }
+
     // Without Premium.
     free::choose(true);
     prefs.source = spotify_radio::prefs::FREE;

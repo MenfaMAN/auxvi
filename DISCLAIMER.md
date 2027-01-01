@@ -6,7 +6,7 @@ have read it and accept it.
 ## Unofficial
 
 The mod is a hobby project by independent authors. It is **not** made, approved, sponsored or supported
-by Spotify, Google, YouTube, Rockstar Games, Take-Two Interactive, Microsoft, VODKA, VISE or anyone else whose product it
+by Spotify, Google, YouTube, SoundCloud, Apple, Rockstar Games, Take-Two Interactive, Microsoft, VODKA, VISE or anyone else whose product it
 works with or names. Their names and marks are used only to say what the mod works with, and belong to
 their owners.
 
@@ -45,6 +45,9 @@ You decide to install and use the mod, and you alone answer for that decision:
   page does. YouTube's terms do not allow a player in the background, or its sound apart from its picture.
   YouTube may stop this from working, and the account you sign in with, if you do, is your own risk. The
   mod downloads and saves no music and leaves the ads as they are.
+- **SoundCloud and Apple Music, if you choose them.** The mod takes the sound of their own apps on your PC and passes it
+  on to the game's radio. Their terms may not allow that, and the account you use there is your own risk. The mod
+  downloads and saves no music.
 - **Your sign-in.** You sign in on Spotify's or YouTube's own page. The mod does not see your password; the
   browser keeps the login in a folder on your PC.
 - **Streaming and recording.** Showing gameplay with music on to others is your own matter with the

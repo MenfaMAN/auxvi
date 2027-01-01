@@ -487,7 +487,7 @@ impl Library {
 
     /// What the phone says where a library that is not connected would be, and what to do about it.
     pub fn why_not(&self) -> (&'static str, &'static str) {
-        if self.none { ("YouTube Music has no library here", "Pick your music in its window on the PC") } else { ("Your library is not connected", "The radio menu's Settings lead you through it") }
+        if crate::service::chosen().is_some() { ("It plays what your app plays", "Pick your music in the app on your PC") } else if self.none { ("YouTube Music has no library here", "Pick your music in its window on the PC") } else { ("Your library is not connected", "The radio menu's Settings lead you through it") }
     }
 
     /// A library with these lists and no Spotify behind it, for tests and previews.

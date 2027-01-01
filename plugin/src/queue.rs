@@ -76,6 +76,8 @@ pub fn paint_strip(canvas: &mut Canvas, fonts: &Fonts, covers: &Covers, view: &V
         Needs::Window => Some(["YouTube Music keeps its queue", "in its own window"]),
         Needs::Nothing => None,
     };
+    let of_app = crate::service::chosen().map(|service| [format!("{} keeps its queue", service.name), "in its own app".to_string()]);
+    let lines = of_app.or(lines.map(|lines| lines.map(str::to_string)));
     if let Some(lines) = lines {
         for (at, line) in lines.iter().enumerate() {
             canvas.text_in(fonts, Face::Regular, 14.0, left, (STRIP_TOP + 18 + at as i32 * 20) as f32, room, GREY, line);

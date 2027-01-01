@@ -31,11 +31,13 @@ pub const WORDS: [(&str, bool, bool); 4] = [("Podcasts", true, false), ("Podcast
 pub const STAYS: [(&str, Option<u64>); 4] = [("5 s", Some(5)), ("10 s", Some(10)), ("20 s", Some(20)), ("Until closed", None)];
 /// Where the station's music comes from: Spotify (the own player, or the app on this PC), or the YouTube
 /// Music window (`ytmusic`).
-pub const SOURCES: [&str; 4] = ["Spotify Premium", "Spotify Free", "YouTube Premium", "YouTube Free"];
+pub const SOURCES: [&str; 6] = ["Spotify Premium", "Spotify Free", "YouTube Premium", "YouTube Free", "SoundCloud", "Apple Music"];
 pub const PREMIUM: usize = 0;
 pub const FREE: usize = 1;
 pub const TUBE_PREMIUM: usize = 2;
 pub const WINDOW: usize = 3;
+/// From here on the services of `service`, whose own apps play.
+pub const SERVICES: usize = 4;
 /// The row of the page that opens the choice of the source.
 pub const SOURCE_ROW: usize = 5;
 /// The rows of the page that are settings, in order (the account's rows come before them).
@@ -137,14 +139,14 @@ impl Prefs {
     pub fn rows(&self) -> [Row; ROWS] {
         let updates = if crate::update::possible() { "Once per launch GitHub is asked for a newer AuxVI. It is put in place for the next start of the game." } else { "This plugin was built from the source: it is not replaced by a release." };
         let row = |title, value, about| Row { title, value, about, colours: false };
-        let boost = if self.window() { "Makes the music louder beside the game's own stations." } else { "Spotify plays quieter than the game's own stations: this makes up for it." };
+        let boost = if self.source >= TUBE_PREMIUM { "Makes the music louder beside the game's own stations." } else { "Spotify plays quieter than the game's own stations: this makes up for it." };
         [
             row("Subtitles", WORDS[self.words].0, "Podcast episodes you have a subtitle file for. With songs: their lyrics in time, asked of lrclib.net by title and artist."),
             row("Volume boost", BOOSTS[self.boost].0, boost),
             row("Panel", GLASS[self.glass].0, "How much of the game shows through this panel."),
             Row { title: "Colour", value: ACCENTS[self.accent].0, about: "The colour of what is chosen, playing or switched on.", colours: true },
             row("Closes by itself", STAYS[self.stay].0, "With a keyboard: how long this panel stays without a press. On a controller it stays while you hold Left."),
-            row("Music from", SOURCES[self.source], "Spotify or YouTube, with Premium or free: opens the four to choose from."),
+            row("Music from", SOURCES[self.source], "Spotify, YouTube, SoundCloud or Apple Music: opens them to choose from."),
             row("Automatic updates", if self.updates { "On" } else { "Off" }, updates),
             row("CPU and RAM", LEVELS[self.player].name, ["For YouTube and Spotify Free. Closes the player after 15 s of pause; a song then takes some seconds to start.", "For YouTube and Spotify Free. Closes the player after 90 s of pause.", "For YouTube and Spotify Free. Keeps the player for 10 minutes of pause; it holds more memory."][self.player]),
             row("Driving widget", if self.widget { "On" } else { "Off" }, "Shows the song above the map while you drive on this station."),
@@ -193,12 +195,17 @@ impl Prefs {
 
     /// The music comes from YouTube.
     pub fn window(&self) -> bool {
-        self.source >= TUBE_PREMIUM
+        (TUBE_PREMIUM..SERVICES).contains(&self.source)
     }
 
     /// It comes from the Spotify app, picked here, without Premium.
     pub fn free(&self) -> bool {
         self.source == FREE
+    }
+
+    /// It comes from the app of this one of `service`.
+    pub fn service(&self) -> Option<usize> {
+        self.source.checked_sub(SERVICES)
     }
 
     /// For how many seconds without a press the panel stays; None: until closed.
@@ -264,7 +271,7 @@ mod tests {
         assert!(Prefs::load(&file, off).updates);
         // A file from before there was a choice leaves it at Spotify; a source we do not know changes nothing.
         assert_eq!(Prefs::load(&file, first).source, 0);
-        for (text, is) in [("source = YouTube Music\n", 3), ("source = youtube_music\n", 3), ("source = spotify\n", 0), ("source = Spotify Free\n", 1), ("source = youtube premium\n", 2), ("source = SoundCloud\n", 0)] {
+        for (text, is) in [("source = YouTube Music\n", 3), ("source = youtube_music\n", 3), ("source = spotify\n", 0), ("source = Spotify Free\n", 1), ("source = youtube premium\n", 2), ("source = SoundCloud\n", 4), ("source = apple_music\n", 5), ("source = Tidal\n", 0)] {
             std::fs::write(&file, text).unwrap();
             assert_eq!(Prefs::load(&file, first).source, is, "{text}");
         }

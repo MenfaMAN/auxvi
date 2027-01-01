@@ -23,7 +23,7 @@ const KEPT_MOST: usize = 900;
 pub const KEPT_BYTES: usize = 8 * 1024 * 1024;
 const BYTES_MOST: u64 = 4 * 1024 * 1024;
 /// Pictures handed over that are kept: what plays now and what played just before.
-const GIVEN_MOST: usize = 4;
+const GIVEN_MOST: usize = 7;
 /// Covers asked for less than this long after one another are of one painting of a page.
 const ONE_PAINTING: Duration = Duration::from_millis(40);
 /// What a cover costs beside its pixels: its place in the list and its name there.

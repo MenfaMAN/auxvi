@@ -60,6 +60,7 @@ pub static SPOTIFY_GAIN: AtomicU32 = AtomicU32::new(0);
 static SPOTIFY_LOGO: Mutex<Option<u64>> = Mutex::new(None);
 /// The station's tile while the YouTube Music window is its source.
 static WINDOW_LOGO: Mutex<Option<u64>> = Mutex::new(None);
+static SERVICE_LOGOS: [Mutex<Option<u64>>; 2] = [const { Mutex::new(None) }; 2];
 /// The player's own radio is on the Spotify station: the account's playback is only taken over then.
 pub(crate) static SPOTIFY_TUNED: AtomicBool = AtomicBool::new(false);
 /// Radios other than the player's own are given the stations' sound as well (the settings file's).
@@ -172,13 +173,16 @@ extern "C" fn run() {
         // The YouTube Music window's side: nothing of it runs until the listener chooses it (`Car::take_source`).
         let window_note = folder::data().join(ytmusic::NOTE);
         let window = (!config.demo).then(|| Arc::new(Desktop::new(window_note.clone(), config.spotify_volume, vicehook::log)));
+        // SoundCloud's and Apple Music's apps: nothing of them is looked at until the listener chooses one.
+        let service_notes: Vec<_> = (0..).map_while(crate::service::get).filter(|_| !config.demo).map(|service| folder::data().join(service.note)).collect();
+        let services = service_notes.iter().map(|note| Arc::new(Desktop::new(note.clone(), config.spotify_volume, vicehook::log))).collect();
         let local = (config.my_music && !config.demo).then(|| {
             let music = if config.my_music_folder.as_os_str().is_empty() { std::path::PathBuf::from(std::env::var_os("USERPROFILE").unwrap_or_default()).join("Music") } else { config.my_music_folder.clone() };
             Arc::new(crate::local::Local::new(music, &folder::data(), vicehook::log))
         });
         let sound = SPOTIFY
             .get_or_init(|| {
-                let sound = Sound::new(Arc::new(Soloist::new(settings, vicehook::log)), app).and_local(local);
+                let sound = Sound::new(Arc::new(Soloist::new(settings, vicehook::log)), app).and_local(local).and_services(services);
                 Arc::new(match window {
                     Some(window) => sound.and_window(window, folder::data(), vicehook::log),
                     None => sound,
@@ -191,6 +195,16 @@ extern "C" fn run() {
                 work(move || {
                     if let desktop::Repair::Done(..) = desktop::repair_alone(&window_note) {
                         vicehook::log("YouTube Music: its window was left turned down the last time: it has its volume back");
+                    }
+                });
+            }
+        }
+        for (side, note) in sound.services_themselves().iter().zip(service_notes) {
+            side.guarded_by(folder::file());
+            if note.is_file() {
+                work(move || {
+                    if let desktop::Repair::Done(..) = desktop::repair_alone(&note) {
+                        vicehook::log("the app of SoundCloud or Apple Music was left turned down the last time: it has its volume back");
                     }
                 });
             }
@@ -235,6 +249,13 @@ extern "C" fn run() {
                 logo::make_pool(&folder::logos(), key);
             }
             *WINDOW_LOGO.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = key;
+            for (which, kept) in SERVICE_LOGOS.iter().enumerate() {
+                let key = crate::service::get(which).and_then(|service| service.tile()).and_then(|tile| logo::keep(&tile, &folder::logos()));
+                if let Some(key) = key {
+                    logo::make_pool(&folder::logos(), key);
+                }
+                *kept.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = key;
+            }
             let key = crate::local::tile().and_then(|tile| logo::keep(&tile, &folder::logos()));
             if let Some(key) = key {
                 logo::make_pool(&folder::logos(), key);
@@ -260,7 +281,6 @@ extern "C" fn run() {
         vicehook::wait(0);
         FRAME_AT.store(since_start(), Ordering::Relaxed);
         TURN_AT.store(micros(), Ordering::Relaxed);
-        #[cfg(feature = "robot")]
         let turn = Instant::now();
         keyboard.update();
         // While the panel stays open by itself, or the app on the phone is open, the d-pad's Left is theirs:
@@ -277,7 +297,8 @@ extern "C" fn run() {
             let mut listings = Vec::new();
             if config.spotify {
                 // The same station under the name and the tile of where its music comes from.
-                let (name, tile) = if SPOTIFY.get().is_some_and(|sound| sound.window_chosen()) { (ytmusic::STATION.to_string(), &WINDOW_LOGO) } else { (config.spotify_name.clone(), &SPOTIFY_LOGO) };
+                let app = SPOTIFY.get().and_then(|sound| sound.service_chosen()).and_then(|which| crate::service::get(which).zip(SERVICE_LOGOS.get(which)));
+                let (name, tile) = if let Some((service, tile)) = app { (service.name.to_string(), tile) } else if SPOTIFY.get().is_some_and(|sound| sound.window_chosen()) { (ytmusic::STATION.to_string(), &WINDOW_LOGO) } else { (config.spotify_name.clone(), &SPOTIFY_LOGO) };
                 listings.push(Listing { hash: spotify_hash, name, logo: *tile.lock().unwrap_or_else(|poisoned| poisoned.into_inner()), gain: f32::from_bits(SPOTIFY_GAIN.load(Ordering::SeqCst)) });
                 let hash = LOCAL_HASH.load(Ordering::SeqCst);
                 if hash != 0 {
@@ -289,6 +310,7 @@ extern "C" fn run() {
         if let Some(car) = &mut car {
             car.frame(&keyboard, &config);
         }
+        crate::usage::turn(turn.elapsed());
         #[cfg(feature = "robot")]
         frames.turn(turn_began(), turn.elapsed().as_nanos() as u64, car.as_ref().map_or("none", Car::on_screen));
     }
@@ -365,9 +387,9 @@ impl Kept {
 /// player's own, or another one near them (their car when they stepped out, a car going by). All of them
 /// are given the station, as with the game's own; with `other_radios = no` only the player's own is.
 fn fill(station: u32, stream: u32, samples: &mut [i16]) {
-    #[cfg(feature = "robot")]
     let began = Instant::now();
     fill_in(station, stream, samples);
+    crate::usage::filled(began.elapsed());
     #[cfg(feature = "robot")]
     crate::perf::filled(began.elapsed().as_nanos() as u64);
 }
@@ -380,13 +402,24 @@ fn fill_in(station: u32, _stream: u32, samples: &mut [i16]) {
     if station == SPOTIFY_HASH.load(Ordering::Relaxed) && station != 0 {
         let own = SPOTIFY_TUNED.load(Ordering::Relaxed);
         return match SPOTIFY.get() {
-            Some(sound) if own || OTHER_RADIOS.load(Ordering::Relaxed) => sound.fill(samples, own),
+            Some(sound) if own || OTHER_RADIOS.load(Ordering::Relaxed) => {
+                sound.fill(samples, own);
+                if own {
+                    crate::beat::heard(samples);
+                }
+            }
             _ => samples.fill(0),
         };
     }
     if station == LOCAL_HASH.load(Ordering::Relaxed) && station != 0 {
         return match SPOTIFY.get().and_then(|sound| sound.local_itself()) {
-            Some(local) => local.fill(samples, LOCAL_TUNED.load(Ordering::Relaxed)),
+            Some(local) => {
+                let own = LOCAL_TUNED.load(Ordering::Relaxed);
+                local.fill(samples, own);
+                if own {
+                    crate::beat::heard(samples);
+                }
+            }
             None => samples.fill(0),
         };
     }

@@ -78,7 +78,11 @@ impl Held {
     /// The game wants `out.len() / 2` frames now, for the listener's `own` radio or for another one near
     /// them. Never waits: what is not ready is silence.
     pub fn fill(&mut self, out: &mut [i16], own: bool) {
+        #[cfg(feature = "robot")]
+        let held = self.queue.len();
         self.give(out, own);
+        #[cfg(feature = "robot")]
+        crate::perf::asked(held, self.queue.len(), out);
         if own && out.iter().any(|sample| sample.unsigned_abs() > SILENCE) {
             self.sounded_at = Some(Instant::now());
         }

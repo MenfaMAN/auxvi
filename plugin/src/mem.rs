@@ -347,9 +347,17 @@ fn image() -> Option<(usize, usize)> {
 
 /// Looks at the plugin's file and threads. Takes a few milliseconds: not for the game's own thread.
 pub fn outside() -> Outside {
+    outside_and_times().0
+}
+
+/// The same, and the processor's time each of the plugin's threads has had, in nanoseconds. The thread that asks is in
+/// the first and not in the second.
+pub fn outside_and_times() -> (Outside, Vec<(u32, u64)>) {
+    let mut times = Vec::new();
     let Some((base, size)) = image() else {
-        return Outside::default();
+        return (Outside::default(), times);
     };
+    let asking = unsafe { GetCurrentThreadId() };
     let mut name = [0u16; 1024];
     let length = unsafe { GetModuleFileNameW(base as *mut c_void, name.as_mut_ptr(), name.len() as u32) } as usize;
     let file = std::fs::metadata(String::from_utf16_lossy(&name[..length.min(name.len())])).map_or(0, |file| file.len());
@@ -357,7 +365,7 @@ pub fn outside() -> Outside {
     let (process, me) = (unsafe { GetCurrentProcessId() }, unsafe { GetCurrentProcess() });
     let snapshot = unsafe { CreateToolhelp32Snapshot(SNAP_THREADS, 0) };
     if snapshot as isize == INVALID || snapshot.is_null() {
-        return found;
+        return (found, times);
     }
     let mut entry = ThreadEntry { size: size_of::<ThreadEntry>() as u32, ..ThreadEntry::default() };
     let mut more = unsafe { Thread32First(snapshot, &mut entry) } != 0;
@@ -370,6 +378,11 @@ pub fn outside() -> Outside {
                 // A thread of ours began in the plugin's own code.
                 if asked >= 0 && start >= base && start < base + size {
                     found.threads += 1;
+                    let mut spent = [0u64; 4];
+                    let [born, ended, inside, own] = &mut spent;
+                    if entry.thread != asking && unsafe { GetThreadTimes(thread, born, ended, inside, own) } != 0 {
+                        times.push((entry.thread, (*inside + *own) * 100));
+                    }
                     let mut basics = ThreadBasics::default();
                     let mut stack = [0usize; 3];
                     let mut read = 0usize;
@@ -389,7 +402,7 @@ pub fn outside() -> Outside {
         more = unsafe { Thread32Next(snapshot, &mut entry) } != 0;
     }
     unsafe { CloseHandle(snapshot) };
-    found
+    (found, times)
 }
 
 /// Writes what the plugin takes beside its heap to the log, a moment from now and from a thread of its
@@ -413,6 +426,8 @@ unsafe extern "system" {
     fn GetModuleHandleExW(flags: u32, address: *const u16, module: *mut *mut c_void) -> i32;
     fn GetModuleFileNameW(module: *mut c_void, name: *mut u16, size: u32) -> u32;
     fn GetCurrentProcessId() -> u32;
+    fn GetCurrentThreadId() -> u32;
+    fn GetThreadTimes(thread: *mut c_void, born: *mut u64, ended: *mut u64, inside: *mut u64, own: *mut u64) -> i32;
     fn GetCurrentProcess() -> *mut c_void;
     fn CreateToolhelp32Snapshot(flags: u32, process: u32) -> *mut c_void;
     fn Thread32First(snapshot: *mut c_void, entry: *mut ThreadEntry) -> i32;

@@ -37,6 +37,10 @@ and your playlists, albums, podcasts and search open right under the radio bar.
 - **Spotify and YouTube Music, with free or Premium accounts.** New in 0.9.0: [Spotify Free](#spotify-without-premium) and
   [YouTube Music](#youtube-music) are picked in the game too, with covers. Copy a playlist's link, press
   *+ Add playlist*, and it is there. No Spotify app and no browser window has to be open. Their ads still play.
+- **SoundCloud and Apple Music too.** New in 0.11.0: the station plays what their own Windows apps play, with the cover,
+  pause and next in the panel. You pick the music in the app. [More](#soundcloud-and-apple-music)
+- **The car keeps your station.** New in 0.11.0: get out with the engine running and it plays on, quieter as you walk away;
+  switch the engine off and it stops, like the game's own stations.
 - **Lyrics on the game's own subtitle line**, in time with the song, in italics and light yellow so they never pass
   for dialogue. Off until you switch them on.
 - **Real radio sound.** It plays through the game's radio, so it sounds like it comes from the car. No overlay:
@@ -65,6 +69,8 @@ Settings, under **Music from**:
 | **Spotify Free** | Ready-made playlists, and any playlist by its link | A free account, signed in once. Spotify's ads play |
 | **YouTube Free** | Search, playlists, albums, podcasts, and any playlist by its link | YouTube's ads play |
 | **YouTube Premium** | The same, with your own playlists and liked songs | Your account, signed in once. *Should play without ads; not tried yet with a paying account* |
+| **SoundCloud** | In the SoundCloud app; the panel shows what plays, with pause and next | The SoundCloud app from the Microsoft Store, signed in once |
+| **Apple Music** | In the Apple Music app, the same way | The Apple Music app from the Microsoft Store. *Tried with its free live radio; not tried yet with a subscription* |
 
 **Or connect nothing.** With Spotify Premium chosen and no account connected, the station plays whatever the Spotify app
 on your PC plays, with its cover, pause and next. You pick the music in the app then.
@@ -281,6 +287,23 @@ Both use Microsoft Edge, or Google Chrome when there is no Edge, with a profile 
 (`plugins\spotify_radio\ytmusic`): your own tabs, logins and history are not touched. You sign in on the service's own page
 and the mod never sees your password. To sign out for good, delete that folder with the game closed.
 
+## SoundCloud and Apple Music
+
+Choose **SoundCloud** or **Apple Music** under *Music from*. The first row of the panel's Settings opens the app, or its page in the
+Microsoft Store when it is not on your PC. Sign in there once and play something: in the car you hear it on the station,
+with the title, artist and cover in the panel. The app is turned down on your speakers meanwhile and gets its volume back
+when you stop listening.
+
+- **You pick the music in the app.** Neither service lets another program show your library, so the panel has no playlists
+  or search for them. Pause, next and previous work from the panel.
+- **The app has to stay open.** It may be minimised.
+- **No time bar:** SoundCloud's app does not tell how far a song is.
+- **Apple Music was tried with its free live radio only.** That cannot be skipped, and pause silences it while it runs on.
+  Songs, playlists and next with a subscription are untested: if you have one, an
+  [issue](https://github.com/MenfaMAN/auxvi/issues) saying how it went is welcome.
+- **Their rules.** Their sound is taken from their own apps and passed on to the game's radio, which their terms may not
+  allow. Nothing is downloaded or saved, and no protection is touched.
+
 ## What it costs the game
 
 **With and without the mod** (0.10.0, 27 December 2026). The game was started six times, three with the mod and three
@@ -462,7 +485,7 @@ take up to a quarter of a minute.
   | **LarpCity** 1.3.1 and 1.4-rc.4 | A build of 0.9.0 shortly before its release, with YouTube Free: the station on the radio, the panel, a playlist picked and played, next track. With earlier versions, on 1.3.1: The station on the radio, the Spotify app's sound in the car, the panel under the radio menu, next track. Not tried there: the controller, your own library (the connected way), lyrics, frame generation. |
   | **Vice Mods VI** (vicemods6.com's app, which starts VODKA with its own VISE Menu) | The same four, with DLSS frame generation still running, and the app's volume given back when the game is closed. Not tried there: the controller, your own library, lyrics. |
   | **victory-bogdy** 2.5.0 | A build of 0.9.0 shortly before its release, with YouTube Free: the station on the radio, the panel, a playlist picked and played, next track. **3.1.1, the current one, starts on AMD cards only and was not tried: there is no such card here.** With earlier versions: The same four, with DLSS frame generation still running (seen with the build before 0.3.0). Its engine loads its own ViceHook first, so the plugin's lines are in `mods\ViceHook.log`. Not tried there: the controller, your own library, lyrics. |
-  | **larp-more-better** 0.9.1, 0.9.0 and 0.8.1 | On 0.9.1 (native), with VISE 1.2.2: 0.10.4 with YouTube Free and a scripted controller: the panel, its pages, a playlist picked and played past the first minute. A real PlayStation controller was not tried there by us. On 0.9.0, with VISE 1.1.0 (older VISE does not work there): a build of 0.9.1 shortly before its release, with YouTube Free: the station and its logo on the radio, the panel, a playlist picked and played, next track. On 0.8.1: a build of 0.9.0 shortly before its release, with YouTube Free: the station on the radio, the panel, a playlist picked and played, next track. Before that: 0.7.0 with VISE 0.9.10, put in by the set-up program: your own library in the panel, its sound in the car, next track, a song added to the queue from outside the game, and catching a song from the game's radio. The station's name line under its tile stays empty there. Not tried: the controller, lyrics, frame generation switched on (the runner starts with it off). |
+  | **larp-more-better** 0.9.1, 0.9.0 and 0.8.1 | On 0.9.1 (native), with VISE 1.2.2: 0.11.0 with SoundCloud, Apple Music's live radio, the Spotify app and YouTube Free: the panel, and the car keeping the station when you get out. 0.10.4 with YouTube Free and a scripted controller: the panel, its pages, a playlist picked and played past the first minute. A real PlayStation controller was not tried there by us. On 0.9.0, with VISE 1.1.0 (older VISE does not work there): a build of 0.9.1 shortly before its release, with YouTube Free: the station and its logo on the radio, the panel, a playlist picked and played, next track. On 0.8.1: a build of 0.9.0 shortly before its release, with YouTube Free: the station on the radio, the panel, a playlist picked and played, next track. Before that: 0.7.0 with VISE 0.9.10, put in by the set-up program: your own library in the panel, its sound in the car, next track, a song added to the queue from outside the game, and catching a song from the game's radio. The station's name line under its tile stays empty there. Not tried: the controller, lyrics, frame generation switched on (the runner starts with it off). |
   | **Darner** 2026.12.28.01 and 2026.12.27.01 | 0.10.3 with YouTube Free and VISE 1.2.1: the station on the radio, the panel, a playlist picked and played past the first minute, the app on the phone. Tried with the keyboard and a scripted controller, not with a real one. |
   | **Tequila** 0.7.1 and 0.5.2 | 0.9.0 with YouTube Free: the station on the radio, the panel, a playlist picked and played, next track. With earlier versions: From 0.3.1: the same four, with its spin fix on and its engine started directly. Not tried there by us: a start through its launcher, lyrics, frame generation switched on. In its native version two players use the panel with a DualSense since 0.10.2. |
   | **Clancy** 2.1.0 and 1.11.0 | 0.9.1 on 2.1.0 (a build shortly before its release) and 0.9.0 on 1.11.0, with YouTube Free: the station on the radio, the panel, a playlist picked and played, next track. With earlier versions: The same four (seen with the build 0.3.1 is made from). Not tried there: its launcher, the controller, lyrics, frame generation switched on. |
@@ -477,6 +500,7 @@ take up to a quarter of a minute.
 - **[VISE](https://github.com/letilav0/VISE)**, the loader the plugin runs under (MIT): runner bundle
   1.1.0, tried on VODKA, Vodka Continued, larp-more-better, Clancy and Tequila. The other runners were tried with older ones.
 - For Spotify Free and YouTube: Microsoft Edge (part of Windows) or Google Chrome.
+- For SoundCloud and Apple Music: their Windows apps from the Microsoft Store.
 - The Spotify app for Windows only if you connect nothing and want the station to play what the app plays.
 - For your library inside the game: **Spotify Premium**, Spotify's headless player **Soloist** and an
   API key for it from Spotify for Developers. The settings page in the game leads you to both.
@@ -594,6 +618,8 @@ with the loader's overlay on, frame generation goes off.
   profile folder of its own, on a page the plugin itself serves on this PC (`tube_page.rs`), which holds the service's
   official player for other web pages. The sound of just those processes is taken in the same way (`desktop.rs`).
   `limit.rs` gives back the memory it does not touch.
+- **SoundCloud and Apple Music.** `service.rs` knows their apps; the sound is taken from the app's own process, and title, cover and
+  buttons come from Windows' media controls (`desktop.rs`).
 - **Library.** Spotify's Web API with a PKCE login of your own app, read on a worker thread; covers are
   kept on disk.
 - **Settings.** The steps of connecting are plain data (`setup.rs`) carried out by `connect.rs`; what
@@ -616,7 +642,7 @@ the covers come from public catalogues and the shows' own feeds.
 
 The short of [DISCLAIMER.md](DISCLAIMER.md), which is the one that counts:
 
-- **Unofficial.** Not affiliated with, endorsed by or connected to Spotify, Google, YouTube, Rockstar Games, Take-Two
+- **Unofficial.** Not affiliated with, endorsed by or connected to Spotify, Google, YouTube, SoundCloud, Apple, Rockstar Games, Take-Two
   Interactive, Microsoft, VODKA or VISE.
 - **No warranty and no liability.** The mod is provided "as is". To the extent the law allows, its
   authors and contributors are not liable for any damage or loss from installing or using it: not for

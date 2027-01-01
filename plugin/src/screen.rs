@@ -17,6 +17,7 @@ use crate::paint::{Canvas, Color, Face, Fonts, WHITE, clock};
 #[cfg(test)]
 use crate::browse::TILE_ROWS;
 use crate::prefs::{ACCENTS, Prefs};
+use crate::service;
 use crate::setup;
 use crate::soloist::{App, Now};
 use crate::webapi::Entry;
@@ -29,6 +30,8 @@ mod check_view;
 mod stay_view;
 #[path = "tube_view.rs"]
 pub(crate) mod tube_view;
+#[path = "service_view.rs"]
+mod service_view;
 #[path = "choose_view.rs"]
 pub mod choose_view;
 #[path = "screen_rest.rs"]
@@ -192,7 +195,9 @@ pub struct Look {
 
 impl Look {
     pub fn of(prefs: &Prefs) -> Look {
-        Look { ground: prefs.ground(), accent: prefs.colour() }
+        // The first colour is Spotify's: with another app as the source it is that app's own.
+        let own = service::chosen().filter(|_| prefs.accent == 0).map(|service| service.accent);
+        Look { ground: prefs.ground(), accent: own.unwrap_or_else(|| prefs.colour()) }
     }
 }
 
@@ -255,6 +260,8 @@ pub struct Screen {
     pub stay: crate::stay::Foot,
     /// The lines of "Is it working?". Whoever shows the panel sets them before `panel` while the settings are in view.
     pub checks: Vec<crate::check::Line>,
+    /// The lines of "What it uses", set in the same way while that page is open.
+    pub uses: Vec<crate::usage::Line>,
     /// Paints the page on a thread of its own. None: it is painted where it is asked for.
     painter: Option<crate::brush::Painter>,
     /// The page that is being painted is no longer wanted.
@@ -329,7 +336,7 @@ impl Screen {
         pieces.version = 1;
         // These two are painted on when they are first shown.
         let unused = |name, [width, height]: [u32; 2]| Layer { name, canvas: Canvas { width, height, pixels: Vec::new() }, version: 0 };
-        Some(Screen { fonts, covers, layers: [layer("spotify_radio_panel", PANEL[0], PANEL[1]), pieces, unused("spotify_radio_bar", controls_view::BAR_SHEET), unused("spotify_radio_widget", widget_view::WIDGET_SIZE)], painted_for: String::new(), bar_for: String::new(), bar_song: String::new(), bar_since: Instant::now(), bar_at: None, bar_title: 0.0, widget: Default::default(), covers_seen: 0, covers_at: Instant::now(), player: Arc::default(), stay: Default::default(), checks: Vec::new(), painter: None, stale: false, shown: Vec::new() })
+        Some(Screen { fonts, covers, layers: [layer("spotify_radio_panel", PANEL[0], PANEL[1]), pieces, unused("spotify_radio_bar", controls_view::BAR_SHEET), unused("spotify_radio_widget", widget_view::WIDGET_SIZE)], painted_for: String::new(), bar_for: String::new(), bar_song: String::new(), bar_since: Instant::now(), bar_at: None, bar_title: 0.0, widget: Default::default(), covers_seen: 0, covers_at: Instant::now(), player: Arc::default(), stay: Default::default(), checks: Vec::new(), uses: Vec::new(), painter: None, stale: false, shown: Vec::new() })
     }
 
     /// Covers that arrived are painted now and then, not one by one.
@@ -369,6 +376,9 @@ impl Screen {
         if crate::ytmusic::chosen() {
             return tube_view::panel(self, browser, library, now, hints, lines, look);
         }
+        if let Some(service) = service::chosen() {
+            return service_view::panel(self, service, browser, library, now, hints, lines, look);
+        }
         let accent = look.accent;
         let pad = self.stay.pad();
         let settings = browser.tab == SETTINGS && browser.detail.is_none();
@@ -387,7 +397,7 @@ impl Screen {
         let listing = browser.detail.as_ref().map(|detail| library.get(&detail.source));
         let view = match (&browser.detail, &listing) {
             (Some(detail), Some(listing)) => format!("{:?} {} {} {}", detail.source, detail.first, listing.rows.len(), listing.done),
-            _ if settings => format!("{lines:?} {:?} {:?}", self.checks, browser.check),
+            _ if settings => format!("{lines:?} {:?} {:?} {:?}", self.checks, self.uses, browser.check),
             _ if sought.is_some() => sought.as_ref().map(|(found, state)| search_view::painted_for(browser, found, state)).unwrap_or_default(),
             _ if at_home => format!("home {scroll} {on_shelf} {slide} {}", library.lacks_recent()),
             _ => format!("{} {} {}", browser.tab, browser.first_row(), cards.len()),
@@ -411,6 +421,7 @@ impl Screen {
                     paint_detail(canvas, &self.fonts, &self.covers, detail, listing, now, accent);
                 }
                 _ if settings && browser.check == At::Page => check_view::paint_page(canvas, &self.fonts, &self.checks),
+                _ if settings && browser.check == At::Uses => check_view::paint_uses(canvas, &self.fonts, &self.uses),
                 _ => {
                     if let Some(first) = cards.first().filter(|_| at_home) {
                         paint_wash(canvas, &self.covers, &small(first), TILE[1] as u32);
@@ -434,7 +445,7 @@ impl Screen {
             }
             let take = match browser.check {
                 At::Chip => "Open",
-                At::Page => "Done",
+                At::Page | At::Uses => "Done",
                 At::Elsewhere => if settings && !browser.on_now { "Change" } else { "Select" },
             };
             stay_view::paint(canvas, &self.fonts, &self.stay, hints, take, crate::grid::back_word(browser, pad), now.episode, on_song);
@@ -454,7 +465,7 @@ impl Screen {
             }
         } else if browser.check == At::Chip {
             over.extend(nine(RING_AT, on_screen(grown(check_view::chip_rect(&self.fonts), 5)), WHITE));
-        } else if browser.check == At::Page {
+        } else if browser.check.is_open() {
             // Nothing on it is under a highlight.
         } else if browser.on_now {
             sprites.extend(nine(ROUND_AT, on_screen(NOW.map(|value| value as f32)), FOCUS));
@@ -511,6 +522,10 @@ fn on_screen([x, y, w, h]: [f32; 4]) -> [f32; 4] {
 
 /// The bar of how far the song is, with its two clocks under its ends.
 fn progress(now: &Now, [x, y, width]: [f32; 3], accent: Color) -> Vec<Sprite> {
+    // An app that tells no times (SoundCloud's, Apple's live radio): a bar would stand at 0:00 for good.
+    if service::chosen().is_some() && now.length <= 0.0 {
+        return Vec::new();
+    }
     let done = if now.length > 0.0 { (now.seconds / now.length).clamp(0.0, 1.0) as f32 } else { 0.0 };
     let mut sprites = vec![block([x, y, width, 4.0], [90, 90, 90, 255]), block([x, y, width * done, 4.0], accent)];
     sprites.extend(nine(ROUND_AT, [x + width * done - 6.0, y - 4.0, 12.0, 12.0], WHITE));
@@ -723,8 +738,8 @@ fn paint_now(canvas: &mut Canvas, fonts: &Fonts, covers: &Covers, now: &Now) {
             App::WindowOpen => ("Nothing is playing", "Play something in its window"),
             App::WindowClosed => ("YouTube Music is not open", "Its window opens from here"),
         };
-        canvas.text(fonts, Face::Bold, 24.0, left, under + 34.0, WHITE, what);
-        canvas.text(fonts, Face::Regular, 18.0, left, under + 60.0, GREY, how);
+        canvas.text(fonts, Face::Bold, 24.0, left, under + 34.0, WHITE, &service::named(what));
+        canvas.text(fonts, Face::Regular, 18.0, left, under + 60.0, GREY, &service::named(how));
         return;
     }
     let playing = Entry { image: now.cover.clone(), ..Entry::default() };
@@ -755,7 +770,8 @@ fn state_of(now: &Now) -> &'static str {
 fn paint_playing(canvas: &mut Canvas, fonts: &Fonts, covers: &Covers, now: &Now, accent: Color, pause: &str) {
     let (left, right, middle) = (LEFT as f32, RIGHT as f32, (LEFT + RIGHT) as f32 / 2.0);
     let foot = if now.app.is_window() { "YouTube Music gives other programs no library to browse: songs and playlists are picked in its own window." } else { "Your playlists, podcasts and albums appear here once the library is connected in Settings." };
-    canvas.text_mid(fonts, Face::Regular, 18.0, middle, PLAYING_FOOT as f32, GREY, foot);
+    let picked = service::chosen().map(|service| format!("{0} gives other programs no library to browse: songs and playlists are picked in the {0} app.", service.name));
+    canvas.text_mid(fonts, Face::Regular, 18.0, middle, PLAYING_FOOT as f32, GREY, picked.as_deref().unwrap_or(foot));
     if now.uri.is_empty() {
         let opens = format!("{pause} opens its window on this PC. Play something in it, then come back to the game.");
         let (what, how) = match now.app {
@@ -765,12 +781,13 @@ fn paint_playing(canvas: &mut Canvas, fonts: &Fonts, covers: &Covers, now: &Now,
             _ => ("Play something in the Spotify app", "The station plays what the Spotify app on this PC plays."),
         };
         sign(canvas, now.app, middle - 48.0, (PLAYING_TOP + 56) as f32, 96.0);
-        canvas.text_mid(fonts, Face::Bold, 34.0, middle, (PLAYING_TOP + 216) as f32, WHITE, what);
-        canvas.text_mid(fonts, Face::Regular, 20.0, middle, (PLAYING_TOP + 256) as f32, GREY, how);
+        canvas.text_mid(fonts, Face::Bold, 34.0, middle, (PLAYING_TOP + 216) as f32, WHITE, &service::named(what));
+        canvas.text_mid(fonts, Face::Regular, 20.0, middle, (PLAYING_TOP + 256) as f32, GREY, &service::named(how));
         return;
     }
     canvas.text(fonts, Face::Bold, 24.0, left, (GRID_TOP + 30) as f32, WHITE, "Now playing");
     let from = if now.app.is_window() { "From the YouTube Music window on this PC" } else { "From the Spotify app on this PC" };
+    let from = &service::named(from);
     canvas.text(fonts, Face::Regular, 16.0, right - fonts.width(Face::Regular, 16.0, from), (GRID_TOP + 30) as f32, GREY, from);
     cover(canvas, covers, &Entry { image: now.cover.clone(), ..Entry::default() }, LEFT, PLAYING_TOP, PLAYING_COVER, 12.0);
     let (x, room) = (PLAYING_TEXT as f32, (RIGHT - PLAYING_TEXT) as f32);
@@ -825,6 +842,8 @@ fn paint_settings(canvas: &mut Canvas, fonts: &Fonts, lines: &[Line], accent: Co
             Value::Colour(chosen) => {
                 let all = ACCENTS.len() as i32;
                 for (at, (_, colour)) in ACCENTS.iter().enumerate() {
+                    // The first is the source's own.
+                    let colour = &service::chosen().filter(|_| at == 0).map_or(*colour, |service| service.accent);
                     let centre = right - ((all - 1 - at as i32) * (SWATCH + 14)) as f32 - SWATCH as f32 / 2.0;
                     if at == *chosen {
                         canvas.circle(centre, middle as f32, SWATCH as f32 / 2.0 + 5.0, WHITE);
@@ -833,7 +852,7 @@ fn paint_settings(canvas: &mut Canvas, fonts: &Fonts, lines: &[Line], accent: Co
                     canvas.circle(centre, middle as f32, SWATCH as f32 / 2.0, *colour);
                 }
                 let swatches = (all * (SWATCH + 14)) as f32;
-                let name = ACCENTS[*chosen].0;
+                let name = if *chosen == 0 && service::chosen().is_some() { "The app's own" } else { ACCENTS[*chosen].0 };
                 canvas.text(fonts, Face::Bold, 17.0, right - swatches - 10.0 - fonts.width(Face::Bold, 17.0, name), (middle + 6) as f32, WHITE, name);
                 room -= swatches + 120.0;
             }
@@ -1209,6 +1228,9 @@ fn drawn_once(key: (&'static str, u32), draw: impl FnOnce() -> RgbaImage) -> Arc
 pub(crate) fn sign(canvas: &mut Canvas, app: App, x: f32, y: f32, size: f32) {
     if crate::local::chosen() {
         return crate::local::draw_sign(canvas, x, y, size);
+    }
+    if let Some(service) = service::chosen() {
+        return service.draw_sign(canvas, x, y, size);
     }
     if app.is_window() || crate::ytmusic::chosen() { crate::ytmusic::draw_sign(canvas, x, y, size) } else { logo(canvas, x, y, size) }
 }

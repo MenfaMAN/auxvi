@@ -6,6 +6,8 @@
 //!                                   leaves it playing or paused as it was found
 //!   deskcheck <seconds> <out.wav> skip   the same, but in the middle one song on, then back again and
 //!                                   to where it was in the song, instead of the pause
+//! DESKCHECK_NOTE=soundcloud-volume.txt or applemusic-volume.txt: the same with that app.
+//!
 //!   deskcheck restore               only gives the app's volume back, where a run that ended badly
 //!                                   left it turned down
 //!   deskcheck now                   only says what the app plays; nothing of it is touched
@@ -37,7 +39,7 @@ unsafe extern "system" fn on_ctrl_c(_: u32) -> windows::core::BOOL {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    let note = std::env::current_exe().ok().and_then(|exe| exe.parent().map(PathBuf::from)).unwrap_or_default().join(NOTE);
+    let note = std::env::current_exe().ok().and_then(|exe| exe.parent().map(PathBuf::from)).unwrap_or_default().join(std::env::var("DESKCHECK_NOTE").unwrap_or(NOTE.to_string()));
     match args.get(1).map(String::as_str) {
         Some("restore") if args.len() == 2 => restore(&note),
         Some("now") if args.len() == 2 => say_now(&note),
@@ -83,7 +85,7 @@ fn restore(note: &std::path::Path) {
 }
 
 fn levels() -> String {
-    let levels = desktop::levels();
+    let levels = desktop::levels_of(&desktop::Program::of_note(std::path::Path::new(&std::env::var("DESKCHECK_NOTE").unwrap_or_default())));
     if levels.is_empty() { "none".to_string() } else { levels.iter().map(|level| format!("{:.4}{}", level.volume, if level.muted { " muted" } else { "" })).collect::<Vec<_>>().join(", ") }
 }
 

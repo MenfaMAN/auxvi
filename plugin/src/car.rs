@@ -1109,7 +1109,7 @@ impl Car {
         }
         self.telling = true;
         // A pad only the loader sees would be read back here with the Left that is made up.
-        if self.ways.is_some_and(|ways| ways.serve(pad)) && (!pad || keyboard.pad_is_our_own()) {
+        if crate::hold::install().serve(pad) && (!pad || keyboard.pad_is_our_own()) {
             crate::hold::ask(told, pad);
         } else if told.menu || told.hidden & crate::hold::LEFT != 0 {
             // No way to tell the game that much: its menu closes, and the panel's buttons are kept from it.

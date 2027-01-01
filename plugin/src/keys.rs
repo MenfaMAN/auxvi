@@ -175,8 +175,10 @@ impl Keyboard {
             crate::sony::SHOWN.store(by_xinput.is_none(), std::sync::atomic::Ordering::Relaxed);
         }
         let by_windows = windows.map(|(buttons, lt, rt, _)| bits((buttons, lt, rt)));
-        // None of them has one: a Switch pad, say, which the runner reads through SDL. It is read from there.
-        let by_runner = if windows.is_none() && loader.is_none() {
+        // Windows has none: a Steam Controller or a Switch pad, say, which the runner reads through SDL. It is read from
+        // there. VISE reads it from there too, but what it gives has already been edited for the game (`hold`): read by
+        // the loader, such a pad could not be kept from the game, and the stick moved the radio with the panel.
+        let by_runner = if windows.is_none() && from_runner_first(loader.is_some()) {
             crate::hold::install();
             crate::hold::seen()
         } else {
@@ -184,12 +186,12 @@ impl Keyboard {
         };
         if self.by_runner != by_runner.is_some() {
             self.by_runner = by_runner.is_some();
-            crate::vicehook::log(if self.by_runner { "pad: neither the loader nor Windows sees a pad, the runner does: reading it from the runner's SDL" } else { "pad: the runner's SDL gives no pad any more" });
+            crate::vicehook::log(if self.by_runner { "pad: Windows sees no pad, the runner does: reading it from the runner's SDL" } else { "pad: the runner's SDL gives no pad any more" });
         }
-        let stick = windows.map(|(.., sticks)| sticks).or(loader.map(|pad| pad.sticks)).map(|[_, _, x, y]| (x, y)).or(by_runner.map(|(.., [x, y])| (x, y)));
+        let stick = windows.map(|(.., sticks)| sticks).map(|[_, _, x, y]| (x, y)).or(by_runner.map(|(.., [x, y])| (x, y))).or(loader.map(|pad| (pad.sticks[2], pad.sticks[3])));
         // One of them only: the two do not show a press at the same moment, and taken together a short
         // press counted twice.
-        let level = by_windows.or(by_loader).or(by_runner.map(|(buttons, lt, rt, _)| bits((buttons, lt, rt))));
+        let level = by_windows.or(by_runner.map(|(buttons, lt, rt, _)| bits((buttons, lt, rt)))).or(by_loader);
         if away && level.is_none() {
             *self = Keyboard { pad_said: self.pad_said, by_runner: self.by_runner, away: true, ..Keyboard::default() };
             return;
@@ -346,6 +348,15 @@ impl Keyboard {
             self.held = Some((key, now + REPEAT_EVERY));
         }
     }
+}
+
+/// Whether the runner's SDL is asked before the loader.
+fn from_runner_first(_loader_has_one: bool) -> bool {
+    #[cfg(feature = "robot")]
+    if crate::robot::as_before() {
+        return !_loader_has_one;
+    }
+    true
 }
 
 /// The key a name in the settings file stands for: a letter, a digit, or one of NAMES.

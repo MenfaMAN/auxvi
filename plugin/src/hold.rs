@@ -35,7 +35,7 @@ pub const X: u16 = 0x4000;
 pub const Y: u16 = 0x8000;
 /// The same as a keyboard's keys, and as SDL numbers a gamepad's buttons.
 const KEYS: [(u16, i32); 6] = [(UP, 0x26), (DOWN, 0x28), (LEFT, 0x25), (RIGHT, 0x27), (A, 0x0D), (B, 0x08)];
-const SDL: [(u16, i32); 11] = [(A, 0), (B, 1), (X, 2), (Y, 3), (RS, 8), (LB, 9), (RB, 10), (UP, 11), (DOWN, 12), (LEFT, 13), (RIGHT, 14)];
+const SDL: [(u16, i32); 14] = [(A, 0), (B, 1), (X, 2), (Y, 3), (0x0020, 4), (0x0010, 6), (0x0040, 7), (RS, 8), (LB, 9), (RB, 10), (UP, 11), (DOWN, 12), (LEFT, 13), (RIGHT, 14)];
 
 /// What the game does not see of the right stick.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -75,6 +75,29 @@ static ASKED_AT: AtomicU64 = AtomicU64::new(0);
 static SEEN_BUTTONS: AtomicU16 = AtomicU16::new(0);
 static SEEN_AXES: [AtomicI16; 6] = [const { AtomicI16::new(0) }; 6];
 static SEEN_AT: AtomicU64 = AtomicU64::new(0);
+/// Which of SDL's pads that is: the one used last. Steam can show a second one of its own beside the real one.
+static SEEN_PAD: AtomicUsize = AtomicUsize::new(0);
+/// How far of 32767 a stick or a trigger of another pad is moved for that one to be the one in use.
+const MOVED: i16 = 16_000;
+
+/// Whether what SDL says of this pad is noted. `used`: something is pressed on it.
+fn is_seen(pad: *mut c_void, used: bool) -> bool {
+    let (known, this) = (SEEN_PAD.load(Ordering::Relaxed), pad as usize);
+    if this == 0 {
+        return false;
+    }
+    if known == this {
+        return true;
+    }
+    let silent = now().saturating_sub(SEEN_AT.load(Ordering::Acquire)) > SEEN_FOR.as_millis() as u64;
+    if known != 0 && !used && !silent {
+        return false;
+    }
+    SEEN_BUTTONS.store(0, Ordering::Relaxed);
+    SEEN_AXES.iter().for_each(|axis| axis.store(0, Ordering::Relaxed));
+    SEEN_PAD.store(this, Ordering::Relaxed);
+    true
+}
 
 /// Buttons as XInput's bits, how far LT and RT are pulled (of 255), the right stick (right and up are more).
 pub type Seen = (u16, u8, u8, [i16; 2]);
@@ -100,6 +123,9 @@ static AXIS_AT: AtomicUsize = AtomicUsize::new(0);
 static XINPUT_AT: AtomicUsize = AtomicUsize::new(0);
 static KEYS_AT: AtomicUsize = AtomicUsize::new(0);
 static TRIED: AtomicBool = AtomicBool::new(false);
+/// When SDL was last looked for: a runner can load it after the plugin is there.
+static SDL_TRIED: AtomicU64 = AtomicU64::new(0);
+const SDL_AGAIN: u64 = 1000;
 
 /// This frame's wish. `pad`: the listener uses a pad.
 pub fn ask(told: Told, pad: bool) {
@@ -176,7 +202,7 @@ struct State {
 extern "C" fn sdl_button(pad: *mut c_void, button: i32) -> bool {
     let real: SdlButton = unsafe { std::mem::transmute(SDL_REAL.load(Ordering::Acquire)) };
     let down = real(pad, button);
-    if !pad.is_null() {
+    if is_seen(pad, down) {
         if let Some((bit, _)) = SDL.iter().find(|(_, number)| *number == button) {
             if down { SEEN_BUTTONS.fetch_or(*bit, Ordering::Relaxed) } else { SEEN_BUTTONS.fetch_and(!bit, Ordering::Relaxed) };
         }
@@ -193,7 +219,7 @@ extern "C" fn sdl_button(pad: *mut c_void, button: i32) -> bool {
 extern "C" fn sdl_axis(pad: *mut c_void, axis: i32) -> i16 {
     let real: SdlAxis = unsafe { std::mem::transmute(AXIS_REAL.load(Ordering::Acquire)) };
     let value = real(pad, axis);
-    if let Some(seen) = SEEN_AXES.get(axis as usize).filter(|_| !pad.is_null()) {
+    if let Some(seen) = SEEN_AXES.get(axis as usize).filter(|_| is_seen(pad, value.unsigned_abs() > MOVED as u16)) {
         seen.store(value, Ordering::Relaxed);
     }
     #[cfg(feature = "robot")]
@@ -266,7 +292,8 @@ pub fn ways() -> Ways {
 /// Puts them in, once: the loader hides keys in the same import table and puts its own function there
 /// once too, so whichever came second goes on to the first.
 pub fn install() -> Ways {
-    if !TRIED.swap(true, Ordering::SeqCst) {
+    if !ways().sdl && now().saturating_sub(SDL_TRIED.load(Ordering::SeqCst)) > SDL_AGAIN {
+        SDL_TRIED.store(now(), Ordering::SeqCst);
         unsafe {
             if let Some(place) = sdl_place(c"SDL_GetGamepadAxis") {
                 put(place, sdl_axis as SdlAxis as usize, &AXIS_REAL, &AXIS_AT);
@@ -274,6 +301,10 @@ pub fn install() -> Ways {
             if let Some(place) = sdl_place(c"SDL_GetGamepadButton") {
                 put(place, sdl_button as SdlButton as usize, &SDL_REAL, &SDL_AT);
             }
+        }
+    }
+    if !TRIED.swap(true, Ordering::SeqCst) {
+        unsafe {
             if let Some(place) = import(c"XInputGetState") {
                 put(place, xinput_state as XInputState as usize, &XINPUT_REAL, &XINPUT_AT);
             }
@@ -364,8 +395,8 @@ pub unsafe fn import(wanted: &CStr) -> Option<*mut usize> {
 }
 
 /// Runners that are a library: the program is then the game's own, made into one for Windows (the native versions of Clancy,
-/// Tequila and larp-more-better, which has a second file for newer AMD processors, Darner, and Vodka Continued: hustler_game).
-const LIBRARIES: [&str; 6] = ["tequila_native.dll", "darner_native.dll", "larp_runtime.dll", "larp_runtime_znver5.dll", "clancy_native.dll", "hustler_game.dll"];
+/// Tequila and larp-more-better, which has a second file for newer AMD processors, Darner, Vodka Continued: hustler_game, and Suspect).
+const LIBRARIES: [&str; 7] = ["suspect_native.dll", "tequila_native.dll", "darner_native.dll", "larp_runtime.dll", "larp_runtime_znver5.dll", "clancy_native.dll", "hustler_game.dll"];
 
 /// The module that reads the buttons. As a rule it is the program itself.
 unsafe fn runner() -> *mut c_void {
@@ -508,6 +539,48 @@ mod tests {
                 assert_eq!(*place, GetProcAddress(xinput, c"XInputGetState".as_ptr()) as usize);
             }
             assert_eq!(late_import_of(module, c"NoSuchFunction"), None);
+        }
+    }
+
+    /// SDL itself with a Steam Controller made up in it (`AUXVI_SDL=<SDL3.dll>`), asked as larp-more-better asks: the
+    /// plugin has to see the stick and the buttons, the runner not those that are the panel's.
+    #[test]
+    #[ignore]
+    fn a_steam_controller_is_read_from_sdl_and_kept_from_the_game() {
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn LoadLibraryW(name: *const u16) -> *mut c_void;
+        }
+        let path: Vec<u16> = std::env::var("AUXVI_SDL").unwrap().encode_utf16().chain([0]).collect();
+        unsafe {
+            let sdl = LoadLibraryW(path.as_ptr());
+            assert!(!sdl.is_null());
+            macro_rules! call { ($name:literal, $type:ty) => { std::mem::transmute::<*mut c_void, $type>(GetProcAddress(sdl, $name.as_ptr())) } }
+            call!(c"SDL_SetMainReady", extern "C" fn())();
+            assert!(call!(c"SDL_Init", extern "C" fn(u32) -> bool)(0x2000));
+            let pad = crate::virtual_pad::Pad::attach().expect("a pad made up");
+            let gamepad = call!(c"SDL_OpenGamepad", extern "C" fn(u32) -> *mut c_void)(pad.id);
+            assert!(!gamepad.is_null());
+            let (update, button, axis) = (call!(c"SDL_UpdateGamepads", extern "C" fn()), call!(c"SDL_GetGamepadButton", SdlButton), call!(c"SDL_GetGamepadAxis", SdlAxis));
+            assert!(install().sdl);
+            let poll = || {
+                update();
+                let buttons = SDL.iter().filter(|(_, number)| button(gamepad, *number)).fold(0, |all, (bit, _)| all | bit);
+                (buttons, [0, 1, 2, 3, 4, 5].map(|number| axis(gamepad, number)))
+            };
+            poll();
+            pad.axis(3, 30_000);
+            pad.axis(5, 32_767);
+            pad.button(0, true);
+            pad.button(8, true);
+            ask(Told::default(), true);
+            let (buttons, axes) = poll();
+            assert_eq!((buttons, axes[3], axes[5]), (A | RS, 30_000, 32_767), "nothing is asked for: the runner sees all of it");
+            assert_eq!(seen(), Some((A | RS, 0, 255, [0, -30_000])));
+            ask(Told { hidden: A | RS, menu: true, stick: Stick::Hidden, triggers: true }, true);
+            assert_eq!(poll(), (LEFT, [0; 6]), "the panel's stay the panel's");
+            assert_eq!(seen(), Some((A | RS, 0, 255, [0, -30_000])), "and the plugin still sees them");
+            uninstall();
         }
     }
 

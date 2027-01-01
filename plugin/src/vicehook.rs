@@ -28,7 +28,7 @@ const KEYBOARD_AND_PAD: u32 = 3;
 const KEYBOARD: u32 = 1;
 const PAD_NAV: u32 = 2;
 
-static API: OnceLock<Option<Api>> = OnceLock::new();
+static API: OnceLock<Api> = OnceLock::new();
 
 pub fn register(module: *mut c_void, main: extern "C" fn()) -> bool {
     let Some(api) = api() else {
@@ -191,12 +191,27 @@ fn clock(at: std::time::SystemTime) -> String {
 }
 
 fn api() -> Option<&'static Api> {
-    API.get_or_init(resolve).as_ref()
+    API.get()
 }
 
-fn resolve() -> Option<Api> {
-    let name: Vec<u16> = "ViceHook.dll\0".encode_utf16().collect();
-    let module = unsafe { GetModuleHandleW(name.as_ptr()) };
+/// Looks for the loader's ViceHook and keeps to it. With another mod's ViceHook in `mods`, VISE loads its own only once a
+/// plugin that imports it comes up, which can be after us: false then, and to be asked again. `any`: another's will do.
+pub fn connect(any: bool) -> bool {
+    API.get().is_some() || resolve(any).is_some_and(|api| API.set(api).is_ok() || API.get().is_some())
+}
+
+fn resolve(any: bool) -> Option<Api> {
+    let module = match vises_own() {
+        Some(own) => own,
+        None => {
+            let (hook, core) = unsafe { (loaded("ViceHook.dll\0"), loaded("vise_core.dll\0")) };
+            // Without VISE the one that is there is the loader's.
+            if !any && !core.is_null() && !is_vises(hook) {
+                return None;
+            }
+            hook
+        }
+    };
     if module.is_null() {
         return None;
     }
@@ -229,6 +244,38 @@ fn resolve() -> Option<Api> {
     }
 }
 
+unsafe fn loaded(name: &str) -> *mut c_void {
+    let name: Vec<u16> = name.encode_utf16().collect();
+    unsafe { GetModuleHandleW(name.as_ptr()) }
+}
+
+/// VISE's own ViceHook has an entry of this name, the one it stands in for has not.
+fn is_vises(hook: *mut c_void) -> bool {
+    !hook.is_null() && unsafe { !GetProcAddress(hook, c"vise_compat_vicehook_init".as_ptr()).is_null() }
+}
+
+/// The ViceHook that came with VISE, beside `vise_core.dll`. Another of that name can be loaded before it (Kerosene brings
+/// one of its own in `mods`), and a station registered there never comes up. None without VISE, or while its own is not loaded.
+fn vises_own() -> Option<*mut c_void> {
+    let mut path = vec![0u16; 2048];
+    unsafe {
+        let core = loaded("vise_core.dll\0");
+        if core.is_null() {
+            return None;
+        }
+        let length = GetModuleFileNameW(core, path.as_mut_ptr(), path.len() as u32) as usize;
+        let path = beside(path.get(..length)?)?;
+        let own = GetModuleHandleW(path.as_ptr());
+        (!own.is_null()).then_some(own)
+    }
+}
+
+/// `ViceHook.dll` in the folder of this file, ended by a zero.
+fn beside(file: &[u16]) -> Option<Vec<u16>> {
+    let folder = file.iter().rposition(|letter| *letter == u16::from(b'\\'))?;
+    Some(file[..=folder].iter().copied().chain("ViceHook.dll\0".encode_utf16()).collect())
+}
+
 unsafe fn cast<F: Copy>(address: *mut c_void) -> F {
     unsafe { std::mem::transmute_copy(&address) }
 }
@@ -240,5 +287,6 @@ fn c_text(text: &str) -> Option<CString> {
 #[link(name = "kernel32")]
 unsafe extern "system" {
     fn GetModuleHandleW(name: *const u16) -> *mut c_void;
+    fn GetModuleFileNameW(module: *mut c_void, name: *mut u16, most: u32) -> u32;
     fn GetProcAddress(module: *mut c_void, name: *const c_char) -> *mut c_void;
 }

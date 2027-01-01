@@ -73,6 +73,8 @@ pub mod sony;
 pub mod limit;
 #[cfg(feature = "robot")]
 mod robot;
+#[cfg(any(test, feature = "robot"))]
+mod virtual_pad;
 #[cfg(feature = "robot")]
 mod perf;
 pub mod kept;

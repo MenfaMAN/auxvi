@@ -14,6 +14,28 @@ static STICK: [AtomicI16; 4] = [const { AtomicI16::new(0) }; 4];
 static PACKET: AtomicU32 = AtomicU32::new(1);
 const NAMES: [(&str, u16); 14] = [("up", 1), ("down", 2), ("left", 4), ("right", 8), ("start", 0x10), ("view", 0x20), ("ls", 0x40), ("rs", 0x80), ("lb", 0x100), ("rb", 0x200), ("a", 0x1000), ("b", 0x2000), ("x", 0x4000), ("y", 0x8000)];
 
+/// With the word `steam` in `robot.on` the buttons go to a Steam Controller made up in the runner's SDL instead.
+static STEAM: std::sync::OnceLock<crate::virtual_pad::Pad> = std::sync::OnceLock::new();
+/// The pad is read as 0.11.0 read it: the step `old` switches it on, `new` off.
+static AS_BEFORE: AtomicBool = AtomicBool::new(false);
+
+pub fn as_before() -> bool {
+    AS_BEFORE.load(Ordering::Relaxed)
+}
+
+/// The same press on the Steam Controller.
+fn on_steam(pad: &crate::virtual_pad::Pad, name: &str, down: bool) {
+    const BUTTONS: [(&str, i32); 14] = [("a", 0), ("b", 1), ("x", 2), ("y", 3), ("view", 4), ("start", 6), ("ls", 7), ("rs", 8), ("lb", 9), ("rb", 10), ("up", 11), ("down", 12), ("left", 13), ("right", 14)];
+    const AXES: [(&str, i32, i16); 8] = [("wup", 1, -32000), ("wdown", 1, 32000), ("wleft", 0, -32000), ("wright", 0, 32000), ("rup", 3, -32000), ("rdown", 3, 32000), ("rleft", 2, -32000), ("rright", 2, 32000)];
+    if let Some((_, number)) = BUTTONS.iter().find(|(known, _)| *known == name) {
+        pad.button(*number, down);
+    } else if let Some((_, axis, value)) = AXES.iter().find(|(known, ..)| *known == name) {
+        pad.axis(*axis, if down { *value } else { 0 });
+    } else if let Some(side) = ["lt", "rt"].iter().position(|known| *known == name) {
+        pad.axis(4 + side as i32, if down { i16::MAX } else { i16::MIN });
+    }
+}
+
 pub fn on() -> bool {
     ON.load(Ordering::Relaxed)
 }
@@ -32,6 +54,9 @@ pub fn left_stick() -> [i16; 2] {
 }
 
 fn set(name: &str, down: bool) {
+    if let Some(pad) = STEAM.get() {
+        return on_steam(pad, name, down);
+    }
     if let Some((_, bit)) = NAMES.iter().find(|(known, _)| *known == name) {
         if down { BUTTONS.fetch_or(*bit, Ordering::Relaxed) } else { BUTTONS.fetch_and(!bit, Ordering::Relaxed) };
     } else if let Some(side) = ["lt", "rt"].iter().position(|known| *known == name) {
@@ -51,6 +76,9 @@ fn play(steps: &str) {
             set(name, true);
         } else if let Some(name) = step.strip_prefix('-') {
             set(name, false);
+        } else if step == "old" || step == "new" {
+            AS_BEFORE.store(step == "old", Ordering::Relaxed);
+            crate::vicehook::log(&format!("robot: the pad is read the {step} way"));
         } else {
             let (name, ms) = step.split_once(':').unwrap_or((step, "120"));
             let time = Duration::from_millis(ms.parse().unwrap_or(120));
@@ -119,9 +147,21 @@ pub fn start() {
     if !game || !folder.join("robot.on").is_file() {
         return;
     }
-    ON.store(true, Ordering::SeqCst);
+    let steam = std::fs::read_to_string(folder.join("robot.on")).is_ok_and(|word| word.trim() == "steam");
+    ON.store(!steam, Ordering::SeqCst);
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_secs(6));
+        if steam {
+            // The runner loads its SDL some time after the plugin is there.
+            let made = (0..600).find_map(|_| {
+                let pad = crate::virtual_pad::Pad::attach();
+                if pad.is_none() {
+                    std::thread::sleep(Duration::from_millis(500));
+                }
+                pad.map(|pad| STEAM.set(pad).is_ok())
+            });
+            crate::vicehook::log(&format!("robot: a Steam Controller made up in the runner's SDL: {made:?}"));
+        }
         crate::vicehook::log(&format!("robot: the buttons are a script's: {:?}", crate::hold::install()));
         crate::vicehook::log(&format!("robot: the runner takes its window for the one in front: {}", in_front::say_so()));
         while !crate::plugin::SHUTDOWN.load(Ordering::SeqCst) {

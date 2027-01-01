@@ -68,6 +68,11 @@ pub(crate) static OTHER_RADIOS: AtomicBool = AtomicBool::new(true);
 /// The line of ours on the game's subtitle line, to take it off when the plugin goes.
 pub(crate) static LINE: AtomicU32 = AtomicU32::new(0);
 static STARTED: OnceLock<Instant> = OnceLock::new();
+/// How often the loader's ViceHook is looked for when it is not there yet, after how long another mod's is taken, and
+/// after how long nothing is.
+const HOOK_LOOK: Duration = Duration::from_millis(50);
+const HOOK_ANY: Duration = Duration::from_secs(20);
+const HOOK_GIVEN_UP: Duration = Duration::from_secs(600);
 /// Milliseconds since STARTED of the game's last frame.
 static FRAME_AT: AtomicU64 = AtomicU64::new(0);
 /// Microseconds since STARTED at which this frame's turn of ours began.
@@ -92,6 +97,24 @@ fn load(module: *mut c_void) {
     folder::set_module(module);
     #[cfg(feature = "robot")]
     crate::robot::start();
+    if vicehook::connect(false) {
+        return register(module);
+    }
+    let module = module as usize;
+    std::thread::spawn(move || {
+        let began = Instant::now();
+        while !SHUTDOWN.load(Ordering::SeqCst) && began.elapsed() < HOOK_GIVEN_UP {
+            if vicehook::connect(began.elapsed() > HOOK_ANY) {
+                register(module as *mut c_void);
+                vicehook::log(&format!("the loader's ViceHook came up {:.1} s after this plugin", began.elapsed().as_secs_f32()));
+                return;
+            }
+            std::thread::sleep(HOOK_LOOK);
+        }
+    });
+}
+
+fn register(module: *mut c_void) {
     if vicehook::register(module, run) && !vicehook::on_keys(keys::on_key) {
         vicehook::log("this ViceHook has no key events: the keys of the station will not work");
     }
